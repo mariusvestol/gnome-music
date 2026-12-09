@@ -20,13 +20,37 @@ the existing GTK/libadwaita interface and adds:
   Short songs use at most half their duration for the transition. Pause
   controls both tracks; seeking or skipping ends the active transition.
 
-Run `./run-local` with the Ubuntu GNOME Music runtime installed. The launcher
-compiles resources and settings locally; it does not require Meson or root.
-Run `./run-local --install` to add **Music** to the application menu.
-The installer also installs the app icons and retains available translations
-and help, so the Ubuntu GNOME Music package can be removed afterwards.
-Keep its runtime dependencies installed; the local app still uses GTK,
-libadwaita, Grilo, Tracker, GStreamer and the Python bindings.
+Install on Ubuntu 24.04 as your regular user:
+
+```sh
+git clone --branch main https://github.com/mariusvestol/gnome-music.git
+cd gnome-music
+./install.sh
+```
+
+`install.sh` installs missing Ubuntu runtime packages with sudo, builds local
+resources and adds **Music** to the application menu. Existing dependencies
+are left installed; no Meson or system-wide Music build is required. Run
+`./run-local` to launch directly, or `./run-local --install` when the runtime
+is already available. Keep this checkout, as the menu launcher points to it.
+The installer also installs app icons and retains available translations and
+help. The Ubuntu GNOME Music app itself is not required.
+
+The published custom version lives on **main**. To update this checkout:
+
+```sh
+git pull --ff-only
+./install.sh
+```
+
+[Dotfiles](https://github.com/mariusvestol/dotfiles) runs this installer from a
+separate managed checkout during `./update.sh` (or `./update.sh --only music`).
+Keep runtime dependencies and install logic in this repo so Music updates do
+not require matching dotfiles edits. Reopen Music after an update to load it.
+Repeated installs repair missing resources or launchers. A changed existing
+launcher is backed up under `$XDG_STATE_HOME/gnome-music-mod/backups/`
+(normally `~/.local/state/gnome-music-mod/backups/`).
+
 The application uses its own ID and settings path, `/org/gnome/Music/Mod/`.
 It shares the music library and saved playlists with GNOME Music. The queue
 is temporary and lasts for the current app session; sound settings persist.

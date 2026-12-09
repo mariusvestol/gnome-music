@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 
 faulthandler.enable()
 
@@ -34,7 +35,7 @@ if '--install' in sys.argv:
         source = ROOT / 'data/icons/hicolor' / style / 'apps' / icon
         target = data_home / 'icons/hicolor' / style / 'apps' / icon
         target.parent.mkdir(parents=True, exist_ok=True)
-        if not target.exists():
+        if not target.exists() or source.read_bytes() != target.read_bytes():
             shutil.copy2(source, target)
     # Retain existing translations and help before the distro package goes.
     for source in Path('/usr/share/locale').glob('*/LC_MESSAGES/org.gnome.Music.mo'):
@@ -45,14 +46,31 @@ if '--install' in sys.argv:
         target = data_home / 'help' / source.relative_to('/usr/share/help')
         if not target.exists():
             shutil.copytree(source, target)
-    executable = str(ROOT / 'run-local').replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%')
+    # Exec has both desktop-file string escaping and argument quoting.
+    executable = str(ROOT / 'run-local').replace('%', '%%')
+    for character in ('\\', '"', '`', '$'):
+        executable = executable.replace(character, '\\' + character)
+    executable = executable.replace('\\', '\\\\')
     desktop = '\n'.join([
         '[Desktop Entry]', 'Type=Application', 'Name=Music',
         'Comment=Music with an editable queue, equalizer and crossfade',
-        f'Exec="{executable}"', 'Icon=org.gnome.Music', 'Terminal=false',
+        f'Exec=/usr/bin/python3 "{executable}"', 'Icon=org.gnome.Music', 'Terminal=false',
         'Categories=GNOME;GTK;AudioVideo;Audio;Player;',
         'StartupNotify=true', 'StartupWMClass=org.gnome.Music.Mod', ''])
-    (applications / 'org.gnome.Music.Mod.desktop').write_text(desktop)
+    launcher = applications / 'org.gnome.Music.Mod.desktop'
+    if not launcher.exists() or launcher.read_text() != desktop:
+        if launcher.exists():
+            state_home = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state'))
+            backups = state_home / 'gnome-music-mod/backups'
+            backups.mkdir(parents=True, exist_ok=True)
+            backup = Path(tempfile.mkdtemp(prefix='launcher-', dir=backups))
+            shutil.copy2(launcher, backup / launcher.name)
+            print(f'Previous launcher saved to {backup}')
+        # Replace a symlink as well, leaving any external launcher untouched.
+        with tempfile.NamedTemporaryFile(mode='w', dir=applications, delete=False) as pending:
+            pending.write(desktop)
+        Path(pending.name).chmod(0o644)
+        Path(pending.name).replace(launcher)
     subprocess.run(['gtk-update-icon-cache', '--force', '--ignore-theme-index',
                     str(data_home / 'icons/hicolor')], check=False)
     subprocess.run(['update-desktop-database', str(applications)], check=False)
