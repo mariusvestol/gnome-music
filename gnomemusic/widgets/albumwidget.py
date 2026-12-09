@@ -53,6 +53,7 @@ class AlbumWidget(Adw.Bin):
 
     __gtype_name__ = 'AlbumWidget'
 
+    _artist_button = Gtk.Template.Child()
     _artist_label = Gtk.Template.Child()
     _composer_label = Gtk.Template.Child()
     _cover_image = Gtk.Template.Child()
@@ -89,9 +90,12 @@ class AlbumWidget(Adw.Bin):
         self._player = self._application.props.player
         connect_weak(
             self._play_button, 'clicked', self._on_play_button_clicked)
+        connect_weak(
+            self._artist_button, 'clicked', self._on_artist_clicked)
+        self._artist_button.set_cursor_from_name('pointer')
 
         self.bind_property(
-            "show-artist-label", self._artist_label, "visible",
+            "show-artist-label", self._artist_button, "visible",
             GObject.BindingFlags.SYNC_CREATE)
 
         action_group = Gio.SimpleActionGroup()
@@ -106,6 +110,11 @@ class AlbumWidget(Adw.Bin):
             action_group.add_action(action)
 
         self.insert_action_group("album", action_group)
+
+    def _on_artist_clicked(self, button):
+        if self.props.corealbum is not None:
+            self._application.props.window.show_artist(
+                self._corealbum.props.artist)
 
     @GObject.Property(
         type=CoreAlbum, default=None, flags=GObject.ParamFlags.READWRITE)

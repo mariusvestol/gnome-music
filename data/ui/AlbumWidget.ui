@@ -39,14 +39,21 @@
                       </object>
                     </child>
                     <child>
-                      <object class="GtkLabel" id="_artist_label">
-                        <property name="focusable">False</property>
+                      <object class="GtkButton" id="_artist_button">
                         <property name="halign">start</property>
-                        <property name="ellipsize">middle</property>
                         <property name="margin-bottom">12</property>
                         <style>
-                          <class name="title-3"/>
+                          <class name="flat"/>
+                          <class name="album-artist-button"/>
                         </style>
+                        <child>
+                          <object class="GtkLabel" id="_artist_label">
+                            <property name="ellipsize">middle</property>
+                            <style>
+                              <class name="title-3"/>
+                            </style>
+                          </object>
+                        </child>
                       </object>
                     </child>
                     <child>

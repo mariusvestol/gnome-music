@@ -155,6 +155,7 @@ class SearchView(Adw.NavigationPage):
             self._album_slice, self._create_album_cover)
         self._application.props.window.connect(
             "notify::default-width", self._on_window_width_change)
+        self._search_results.connect("map", self._on_window_width_change)
 
         self._artist_slice.connect_after(
             "items-changed", self._on_artist_model_items_changed)
@@ -281,11 +282,21 @@ class SearchView(Adw.NavigationPage):
 
         return True
 
-    def _on_window_width_change(self, widget, value):
-        allocation = self._album_flowbox.get_allocation()
-        # FIXME: Just a bit of guesswork here.
+    def _on_window_width_change(self, *args):
+        # Hidden result boxes have no allocation. Use their shared container
+        # and fall back to the window size until the results are on screen.
+        container = self._album_flowbox.get_parent()
+        width = container.get_width()
+        if not container.get_mapped() or width <= 0:
+            clamp = container.get_parent()
+            width = min(self._window.props.default_width,
+                        clamp.props.maximum_size)
+            width -= (container.props.margin_start
+                      + container.props.margin_end)
         padding = 32
-        items_per_row = allocation.width // (ArtSize.MEDIUM.width + padding)
+        items_per_row = max(1, min(
+            self._album_flowbox.props.max_children_per_line,
+            width // (ArtSize.MEDIUM.width + padding)))
 
         self._album_slice.props.size = 2 * items_per_row
         self._artist_slice.props.size = items_per_row

@@ -295,7 +295,7 @@ class LibraryBrowseTests(unittest.TestCase):
         self.assertEqual([g.key for g in view._model],
                          [g.key for g in self.library.genres if g.key is not None])
 
-    def test_genre_only_search_is_a_result_and_clearing_removes_it(self):
+    def search_view(self):
         class WindowStub(GObject.Object):
             navigation_view = GObject.Property(type=Adw.NavigationView)
             headerbar = GObject.Property(type=GObject.Object)
@@ -307,6 +307,11 @@ class LibraryBrowseTests(unittest.TestCase):
         self.app.props.coregrilo.search = Mock()
         view = SearchView(self.app)
         view.props.search_mode_active = True
+        return view
+
+    def test_genre_only_search_is_a_result_and_clearing_removes_it(self):
+        view = self.search_view()
+        window = self.app.props.window
         self.app.props.search.props.query = 'FRAN'
         self.assertEqual([g.key for g in view._genre_model], ['fransk'])
         self.assertEqual(view.props.search_state, Search.State.RESULT)
@@ -320,6 +325,47 @@ class LibraryBrowseTests(unittest.TestCase):
         self.app.props.search.props.query = ''
         self.assertEqual(view.props.search_state, Search.State.NONE)
         self.assertEqual(len(view._genre_model), 0)
+
+    def test_search_previews_survive_resizing_before_results_are_visible(self):
+        view = self.search_view()
+        window = self.app.props.window
+        # The real window also resizes while Home is showing and Search has
+        # never been allocated. This used to set both preview sizes to zero.
+        window.props.default_width = 1450
+        artists = Gio.ListStore.new(CoreArtist)
+        albums = Gio.ListStore.new(CoreAlbum)
+        self.core.props.artists_search_proxy.append(
+            Gtk.FilterListModel.new(artists, None))
+        self.core.props.albums_search_proxy.append(
+            Gtk.FilterListModel.new(albums, None))
+
+        media = Grl.Media.container_new()
+        media.set_artist('Coldplay')
+        artist = CoreArtist(self.app, media)
+        artist._thumbnail = 'generic'
+        self.app.props.search.props.query = 'Cold'
+        artists.append(artist)
+        self.assertEqual(view.props.search_state, Search.State.RESULT)
+        self.assertTrue(view._artist_header.props.visible)
+        tile = view._artist_flowbox.get_child_at_index(0)
+        self.assertIsNotNone(tile)
+        self.assertIs(tile.props.coreartist, artist)
+        self.assertFalse(view._album_header.props.visible)
+
+        artists.remove_all()
+        self.assertEqual(view.props.search_state, Search.State.NO_RESULT)
+        # Even a narrow window must retain an album/artist preview.
+        window.props.default_width = 360
+        album = self.album('Dans ma ruche', 'Guizmo')
+        album._thumbnail = 'generic'
+        self.app.props.search.props.query = 'Dans ma'
+        albums.append(album)
+        self.assertEqual(view.props.search_state, Search.State.RESULT)
+        self.assertTrue(view._album_header.props.visible)
+        tile = view._album_flowbox.get_child_at_index(0)
+        self.assertIsNotNone(tile)
+        self.assertIs(tile.props.corealbum, album)
+        self.assertFalse(view._artist_header.props.visible)
 
     def test_playlist_only_genre_landing_shows_playlist_without_invented_albums(self):
         playlist = self.playlist('urn:test')

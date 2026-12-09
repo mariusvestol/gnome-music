@@ -150,6 +150,17 @@ class Window(Adw.ApplicationWindow):
         self._navigation_view.replace_with_tags(['mainview'])
         self._navigation_view.push(AlbumNavigationPage(self._app, album))
 
+    def show_artist(self, name):
+        from gnomemusic.widgets.artistnavigationpage import (
+            ArtistNavigationPage)
+        artists = self._app.props.coremodel.props.artists_sort
+        artist = next((a for a in artists if a.props.artist == name), None)
+        if artist is None:
+            self.show_toast(_("Artist not found in the library"))
+            return
+        # Push onto the current stack so Back returns to this album/search.
+        self._navigation_view.push(ArtistNavigationPage(self._app, artist))
+
     def _setup_view(self):
         self._headerbar.props.stack = self._stack
         self._main_toolbar_view.add_top_bar(self._headerbar)
