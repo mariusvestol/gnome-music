@@ -49,12 +49,13 @@ class SearchHeaderBar(Adw.Bin):
         self._entry = Gtk.SearchEntry()
         self._entry.props.placeholder_text = _(
             "Search songs, artists, albums and genres")
-        self._entry.props.halign = Gtk.Align.CENTER
+        self._entry.props.halign = Gtk.Align.FILL
         self._entry.props.visible = True
-        self._entry.props.width_request = 240
         self._entry.props.hexpand = True
         self._entry.props.search_delay = 250
-        self._search_header_bar.props.title_widget = self._entry
+        self._search_header_bar.props.title_widget = Adw.Clamp(
+            child=self._entry, maximum_size=560, tightening_threshold=420,
+            hexpand=True)
 
         self.bind_property(
             "search-mode-active", self._search_button, "active",
