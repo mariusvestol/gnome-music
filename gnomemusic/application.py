@@ -206,6 +206,8 @@ class Application(Adw.Application):
         self._set_actions()
 
     def do_shutdown(self):
+        if self._window and self._window._library_browse:
+            self._window._library_browse.close()
         self._appearance.close()
         Adw.Application.do_shutdown(self)
 

@@ -39,7 +39,7 @@ if typing.TYPE_CHECKING:
     from gnomemusic.application import Application
     from gnomemusic.corealbum import CoreAlbum
     from gnomemusic.coresong import CoreSong
-    CoreObject = Union[CoreAlbum, CoreSong, Playlist]
+    CoreObject = Union[CoreAlbum, CoreSong, Playlist, Gio.ListModel]
 
 
 @Gtk.Template(resource_path="/org/gnome/Music/ui/SongWidgetMenu.ui")

@@ -5,6 +5,17 @@ Music is the GNOME music playing application.
 This local variant is based on GNOME Music 46.0 for Ubuntu 24.04. It keeps
 the existing GTK/libadwaita interface and adds:
 
+- **Home**: the opening tab shows your playlists, recently played albums,
+  genre shortcuts and albums from your library. Listening history stays
+  local and survives restarts; existing Tracker play history is included.
+- **Genres**: browse the standard Genre metadata in your music files, then
+  sort songs by title, artist or album. New or changed tags appear after
+  Tracker indexes them. Empty tags appear under Uncategorized; multiple
+  genre values and semicolon-separated labels are supported. Names such as
+  R&B/Soul stay intact. Music does not assign or rewrite genre tags.
+  Double-click a song, use Play, or use the usual song menu. Changing genre,
+  sorting or retagging files leaves the playing queue intact. Alt+1 through
+  Alt+5 open Home, Albums, Artists, Playlists and Genres respectively.
 - **Up Next**: show the queue with the list button or Ctrl+J; drag upcoming
   songs to reorder them, use the row menu to move/remove them, or clear
   upcoming songs. Double-click a queued song to play it. Queue edits do not

@@ -66,9 +66,11 @@ class SongStateIcon(Enum):
 
 class View(IntEnum):
     """Enum for views"""
-    ALBUM = 0
-    ARTIST = 1
-    PLAYLIST = 2
+    HOME = 0
+    ALBUM = 1
+    ARTIST = 2
+    PLAYLIST = 3
+    GENRE = 4
 
 
 def get_album_title(item):

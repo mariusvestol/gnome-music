@@ -46,11 +46,13 @@ class CoreSong(GObject.GObject):
     __gtype_name__ = "CoreSong"
 
     album = GObject.Property(type=str)
+    album_artist = GObject.Property(type=str)
     album_disc_number = GObject.Property(type=int)
     artist = GObject.Property(type=str)
     duration = GObject.Property(type=int)
     media = GObject.Property(type=Grl.Media)
     grlid = GObject.Property(type=str, default=None)
+    genres = GObject.Property(type=object)
     play_count = GObject.Property(type=int)
     shuffle_pos = GObject.Property(type=int)
     state = GObject.Property()  # FIXME: How to set an IntEnum type?
@@ -164,15 +166,22 @@ class CoreSong(GObject.GObject):
     def update(self, media: Grl.Media) -> None:
         self.props.media = media
         self.props.album = utils.get_album_title(media)
+        self.props.album_artist = (
+            media.get_album_artist() or media.get_artist() or '')
         self.props.album_disc_number = media.get_album_disc_number()
-        self.props.artist = utils.get_artist_name(media)
+        self.props.artist = media.get_artist() or utils.get_artist_name(media)
         self.props.duration = media.get_duration()
         self.props.favorite = media.get_favourite()
-        self.props.last_played = media.get_last_played()
+        # The incoming media already holds this value. Reading library
+        # metadata must not write listening history back to Tracker.
+        self.notify('last-played')
         self.props.play_count = media.get_play_count()
         self.props.title = utils.get_media_title(media)
         self.props.track_number = media.get_track_number()
         self.props.url = media.get_url()
+        self.props.genres = tuple(
+            media.get_genre_nth(i)
+            for i in range(media.length(Grl.METADATA_KEY_GENRE)))
 
     def bump_play_count(self) -> None:
         if not self._is_tracker:

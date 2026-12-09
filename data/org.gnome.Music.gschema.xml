@@ -7,6 +7,11 @@
         <value nick="shuffle" value="3"/>
     </enum>
     <schema path="/org/gnome/Music/" id="org.gnome.Music" gettext-domain="org.gnome.Music">
+        <key type="a(sx)" name="recently-played">
+            <default>[]</default>
+            <summary>Recently played song URLs and timestamps</summary>
+            <description>Local listening history used to show recent albums on Home.</description>
+        </key>
         <key type="s" name="accent-color-light">
             <default>'#0860f2'</default>
             <summary>Accent color for the light appearance</summary>

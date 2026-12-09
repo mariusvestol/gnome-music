@@ -82,3 +82,47 @@ link,
 link:visited {
   color: @accent_color;
 }
+
+/* Home cards follow the saved accent and the active color scheme. */
+.home-playlist {
+  padding: 14px;
+  border-radius: 12px;
+  background-color: alpha(@theme_fg_color, 0.04);
+}
+.home-playlist-icon {
+  border-radius: 10px;
+  color: @accent_color;
+  background-color: alpha(@accent_bg_color, 0.12);
+}
+.home-genre {
+  padding: 16px;
+  border-radius: 12px;
+  background-color: alpha(@accent_bg_color, 0.08);
+}
+.home-album {
+  padding: 6px;
+  border-radius: 12px;
+}
+.home-playlist:hover, .home-genre:hover, .home-album:hover {
+  background-color: alpha(@accent_bg_color, 0.16);
+}
+.genre-songs, .genre-songs > row > row {
+  background-color: transparent;
+}
+
+
+.home-playlist, .home-genre, .home-album {
+  font-weight: normal;
+  background-image: none;
+}
+.home-playlist .heading, .home-genre .heading, .home-album .heading {
+  font-weight: 600;
+}
+viewswitcherbar viewswitcher button.toggle {
+  min-width: 0;
+  padding-left: 4px;
+  padding-right: 4px;
+}
+viewswitcherbar viewswitcher button.toggle > stack > box.narrow {
+  min-width: 48px;
+}

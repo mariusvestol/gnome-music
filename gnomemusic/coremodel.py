@@ -318,12 +318,12 @@ class CoreModel(GObject.GObject):
                 if song.props.state == SongWidget.State.PLAYING:
                     song.props.state = SongWidget.State.PLAYED
 
-        elif playlist_type == PlayerPlaylist.Type.SEARCH_RESULT:
-            # Search results are a snapshot for playback. Following this
-            # model's changes would replace the queue on every new search.
+        elif playlist_type in (PlayerPlaylist.Type.SEARCH_RESULT,
+                               PlayerPlaylist.Type.SNAPSHOT):
+            # Browsing and retagging must not change an already playing queue.
             self._current_playlist_model = None
 
-            for song in self._songs_search_flatten:
+            for song in model:
                 songs_added.append(song)
 
         elif playlist_type == PlayerPlaylist.Type.PLAYLIST:
@@ -343,7 +343,8 @@ class CoreModel(GObject.GObject):
         # The search model keeps its identity across queries, so explicitly
         # playing another result must always load a fresh snapshot.
         self._previous_playlist_model = (
-            None if playlist_type == PlayerPlaylist.Type.SEARCH_RESULT
+            None if playlist_type in (PlayerPlaylist.Type.SEARCH_RESULT,
+                                      PlayerPlaylist.Type.SNAPSHOT)
             else model)
 
         self.emit("playlist-loaded", playlist_type)
@@ -375,6 +376,9 @@ class CoreModel(GObject.GObject):
         elif isinstance(value, Playlist):
             playlist_type = PlayerPlaylist.Type.PLAYLIST
             model = value.props.model
+        elif isinstance(value, Gio.ListModel):
+            playlist_type = PlayerPlaylist.Type.SNAPSHOT
+            model = value
         # If the search is active, it means that the search view is visible,
         # so the player playlist is a list of songs from the search result.
         # Otherwise, it's a list of songs from the songs view.

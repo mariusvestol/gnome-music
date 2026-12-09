@@ -141,12 +141,18 @@ class PlaylistsView(Adw.Bin):
         active_core_object = self._coremodel.props.active_core_object
         selection = self._sidebar.get_selected_row()
         if (not isinstance(active_core_object, Playlist)
-                or active_core_object == selection.props.playlist):
+                or (selection is not None
+                    and active_core_object == selection.props.playlist)):
             return
+
+        self.select_playlist(active_core_object)
+
+    def select_playlist(self, playlist):
+        """Open a playlist from Home or an external playback request."""
 
         playlist_row = None
         for row in self._sidebar:
-            if row.props.playlist == active_core_object:
+            if row.props.playlist == playlist:
                 playlist_row = row
                 break
 

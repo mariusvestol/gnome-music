@@ -23,6 +23,7 @@ gnomemusic/application.py
 gnomemusic/grilowrappers/grltrackerplaylists.py
 gnomemusic/gstplayer.py
 gnomemusic/inhibitsuspend.py
+gnomemusic/librarybrowse.py
 gnomemusic/mpris.py
 gnomemusic/player.py
 gnomemusic/playlisttoast.py
@@ -30,12 +31,15 @@ gnomemusic/songtoast.py
 gnomemusic/utils.py
 gnomemusic/views/albumsview.py
 gnomemusic/views/artistsview.py
+gnomemusic/views/genresview.py
+gnomemusic/views/homeview.py
 gnomemusic/views/playlistsview.py
 gnomemusic/views/searchview.py
 gnomemusic/widgets/albumwidget.py
 gnomemusic/widgets/appearancepage.py
 gnomemusic/widgets/currentsongcontrols.py
 gnomemusic/widgets/discbox.py
+gnomemusic/widgets/headerbar.py
 gnomemusic/widgets/playertoolbar.py
 gnomemusic/widgets/playlistcontrols.py
 gnomemusic/widgets/playlistdialog.py

@@ -152,6 +152,12 @@ class SongWidget(Gtk.ListBoxRow):
             self._drag_source.props.propagation_phase = capture_phase
             self._dnd_icon.props.visible = True
 
+    def do_grab_focus(self):
+        if isinstance(self.get_parent(), Gtk.ListBox):
+            return Gtk.ListBoxRow.do_grab_focus(self)
+        # Genre browsing embeds the same controls in a virtualized ListView.
+        return Gtk.Widget.do_grab_focus(self)
+
     def _on_drag_prepare(
         self, drag_source: Gtk.DragSource, x: float,
             y: float) -> Gdk.ContentProvider:

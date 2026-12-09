@@ -34,6 +34,9 @@ from gnomemusic.views.albumsview import AlbumsView
 from gnomemusic.views.artistsview import ArtistsView
 from gnomemusic.views.searchview import SearchView
 from gnomemusic.views.playlistsview import PlaylistsView
+from gnomemusic.views.homeview import HomeView
+from gnomemusic.views.genresview import GenresView
+from gnomemusic.librarybrowse import LibraryBrowse
 from gnomemusic.widgets.statusnavigationpage import StatusNavigationPage
 from gnomemusic.widgets.headerbar import HeaderBar
 from gnomemusic.widgets.playertoolbar import PlayerToolbar  # noqa: F401
@@ -78,6 +81,7 @@ class Window(Adw.ApplicationWindow):
         self._search = app.props.search
 
         self._startup_timeout_id = 0
+        self._library_browse = None
         self._setup_view()
         from gnomemusic.widgets.queuepanel import QueuePanel
         self._queue_split.props.sidebar = QueuePanel(app, self)
@@ -89,6 +93,13 @@ class Window(Adw.ApplicationWindow):
             Adw.BreakpointCondition.parse('max-width: 850px'))
         breakpoint.add_setter(self._queue_split, 'collapsed', True)
         self.add_breakpoint(breakpoint)
+        compact = Adw.Breakpoint.new(
+            Adw.BreakpointCondition.parse('max-width: 600px'))
+        compact.add_setter(self._queue_split, 'collapsed', True)
+        compact.add_setter(self._player_toolbar._cover_image, 'visible', False)
+        compact.add_setter(
+            self._player_toolbar._title_label.get_parent(), 'visible', False)
+        self.add_breakpoint(compact)
 
     def toggle_queue(self):
         split = self._queue_split
@@ -96,6 +107,19 @@ class Window(Adw.ApplicationWindow):
 
     def show_toast(self, title):
         self._toast_overlay.add_toast(Adw.Toast.new(title))
+
+    def show_library(self, name):
+        self._search.props.search_mode_active = False
+        self._navigation_view.replace_with_tags(['mainview'])
+        self._stack.props.visible_child_name = name
+
+    def show_playlist(self, playlist):
+        self.show_library('playlists')
+        self.views[View.PLAYLIST].select_playlist(playlist)
+
+    def show_genre(self, key):
+        self.show_library('genres')
+        self.views[View.GENRE].select_genre(key)
 
     def show_album(self, song):
         from gnomemusic.widgets.albumnavigationpage import AlbumNavigationPage
@@ -122,6 +146,11 @@ class Window(Adw.ApplicationWindow):
     def _setup_view(self):
         self._headerbar.props.stack = self._stack
         self._main_toolbar_view.add_top_bar(self._headerbar)
+        switcher_bar = Adw.ViewSwitcherBar(stack=self._stack)
+        self._headerbar._stack_switcher.bind_property(
+            'title-visible', switcher_bar, 'reveal',
+            GObject.BindingFlags.SYNC_CREATE)
+        self._main_toolbar_view.add_bottom_bar(switcher_bar)
 
         self._search.bind_property(
             "search-mode-active", self._headerbar, "search-mode-active",
@@ -203,9 +232,12 @@ class Window(Adw.ApplicationWindow):
             return
 
         self._headerbar.props.state = HeaderBar.State.MAIN
+        self._library_browse = LibraryBrowse(self._app)
+        self.views[View.HOME] = HomeView(self._app, self._library_browse)
         self.views[View.ALBUM] = AlbumsView(self._app)
         self.views[View.ARTIST] = ArtistsView(self._app)
         self.views[View.PLAYLIST] = PlaylistsView(self._app)
+        self.views[View.GENRE] = GenresView(self._app, self._library_browse)
 
         self._search_view = SearchView(self._app)
         self._search.bind_property(
@@ -218,7 +250,7 @@ class Window(Adw.ApplicationWindow):
             GObject.BindingFlags.BIDIRECTIONAL
             | GObject.BindingFlags.SYNC_CREATE)
 
-        for i in self.views[View.ALBUM:]:
+        for i in self.views:
             if i.props.title:
                 stackpage = self._stack.add_titled(
                     i, i.props.name, i.props.title)
@@ -287,11 +319,15 @@ class Window(Adw.ApplicationWindow):
         elif modifiers == alt_mask:
             # Headerbar switching
             if keyval in [Gdk.KEY_1, Gdk.KEY_KP_1]:
-                self._switch_to_view("albums")
+                self._switch_to_view("home")
             if keyval in [Gdk.KEY_2, Gdk.KEY_KP_2]:
-                self._switch_to_view("artists")
+                self._switch_to_view("albums")
             if keyval in [Gdk.KEY_3, Gdk.KEY_KP_3]:
+                self._switch_to_view("artists")
+            if keyval in [Gdk.KEY_4, Gdk.KEY_KP_4]:
                 self._switch_to_view("playlists")
+            if keyval in [Gdk.KEY_5, Gdk.KEY_KP_5]:
+                self._switch_to_view("genres")
         # No modifier
         else:
             if (keyval == Gdk.KEY_AudioPlay

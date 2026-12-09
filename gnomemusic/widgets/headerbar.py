@@ -23,6 +23,7 @@
 # delete this exception statement from your version.
 
 from enum import IntEnum
+from gettext import gettext as _
 
 from gi.repository import Adw, GObject, Gtk
 
@@ -54,9 +55,8 @@ class HeaderBar(Adw.Bin):
         """
         super().__init__()
 
-        self._stack_switcher = Adw.ViewSwitcher(
-            focusable=False, halign="center",
-            policy=Adw.ViewSwitcherPolicy.WIDE)
+        self._stack_switcher = Adw.ViewSwitcherTitle(
+            title=_("Music"))
 
         self.bind_property(
             "stack", self._stack_switcher, "stack",

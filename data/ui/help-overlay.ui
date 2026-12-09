@@ -75,19 +75,19 @@
             <property name="title" translatable="yes" context="shortcut window">Navigation</property>
             <child>
               <object class="GtkShortcutsShortcut">
-                <property name="title" translatable="yes" context="shortcut window">Go to Albums</property>
+                <property name="title" translatable="yes" context="shortcut window">Go to Home</property>
                 <property name="accelerator">&lt;Alt&gt;1</property>
               </object>
             </child>
             <child>
               <object class="GtkShortcutsShortcut">
-                <property name="title" translatable="yes" context="shortcut window">Go to Artists</property>
+                <property name="title" translatable="yes" context="shortcut window">Go to Albums</property>
                 <property name="accelerator">&lt;Alt&gt;2</property>
               </object>
             </child>
             <child>
               <object class="GtkShortcutsShortcut">
-                <property name="title" translatable="yes" context="shortcut window">Go to Songs</property>
+                <property name="title" translatable="yes" context="shortcut window">Go to Artists</property>
                 <property name="accelerator">&lt;Alt&gt;3</property>
               </object>
             </child>
@@ -95,6 +95,12 @@
               <object class="GtkShortcutsShortcut">
                 <property name="title" translatable="yes" context="shortcut window">Go to Playlists</property>
                 <property name="accelerator">&lt;Alt&gt;4</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="title" translatable="yes" context="shortcut window">Go to Genres</property>
+                <property name="accelerator">&lt;Alt&gt;5</property>
               </object>
             </child>
             <child>
