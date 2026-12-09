@@ -30,7 +30,7 @@ def genre_labels(values):
             if name:
                 key = normalized(name)
                 if key in ('fransk', 'french', 'français'):
-                    key, name = 'fransk', 'Fransk'
+                    key, name = 'fransk', 'French'
                 result.setdefault(key, name)
     return result
 
@@ -133,7 +133,7 @@ class LibraryBrowse(GObject.Object):
                 and (query in normalized(group.props.name)
                      or (group.key == 'fransk'
                          and any(query in alias for alias in
-                                 ('french', 'français'))))]
+                                 ('fransk', 'français'))))]
 
     def _schedule(self, *args):
         if not self._pending:

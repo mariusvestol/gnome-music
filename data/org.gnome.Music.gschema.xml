@@ -13,7 +13,7 @@
             <description>Local genre labels keyed by the stable playlist ID.</description>
         </key>
         <key type="as" name="custom-genres">
-            <default>['Fransk']</default>
+            <default>['French']</default>
             <summary>Genres kept in the browser even when empty</summary>
         </key>
         <key type="a(sx)" name="recently-played">

@@ -19,8 +19,8 @@ the existing GTK/libadwaita interface and adds:
   R&B/Soul stay intact. Music does not assign or rewrite genre tags.
   A playlist's **… → Genres** menu lets you choose several genres or add your
   own. Labels are saved locally by playlist ID, survive renaming/restarts,
-  and do not change the playlist's songs. **Fransk** is always available;
-  French and Français tags are grouped under the same category. Empty
+  and do not change the playlist's songs. **French** is always available;
+  Fransk and Français tags are grouped under the same category. Empty
   categories explain how to add content instead of inventing recommendations.
   Double-click a song, use Play, or use the usual song menu. Changing genre,
   sorting or retagging files leaves the playing queue intact. Alt+1 through

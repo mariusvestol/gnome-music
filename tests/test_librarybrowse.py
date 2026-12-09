@@ -226,7 +226,7 @@ class LibraryBrowseTests(unittest.TestCase):
         second = self.playlist('urn:playlist:two', 'Same name')
         self.library.set_playlist_genres(first, ['French', ' rock ', 'ROCK'])
         groups = self.groups()
-        self.assertEqual(self.library.playlist_genres(first), ['Fransk', 'rock'])
+        self.assertEqual(self.library.playlist_genres(first), ['French', 'rock'])
         self.assertEqual(list(groups['fransk'].playlists), [first])
         self.assertEqual(self.library.playlist_genres(second), [])
         self.assertEqual(song.props.genres, ('Rock',))
@@ -234,7 +234,7 @@ class LibraryBrowseTests(unittest.TestCase):
         first._title = 'Renamed'
         self.library.close()
         self.library = LibraryBrowse(self.app)
-        self.assertEqual(self.library.playlist_genres(first), ['Fransk', 'rock'])
+        self.assertEqual(self.library.playlist_genres(first), ['French', 'rock'])
         self.assertEqual(list(self.library.get_genre('fransk').playlists), [first])
         self.core.props.playlists.remove(0)
         self.groups()
@@ -272,7 +272,7 @@ class LibraryBrowseTests(unittest.TestCase):
         dialog._entry.props.text = 'Downtempo; Jazz'
         dialog._save()
         self.assertEqual(set(self.library.playlist_genres(playlist)),
-                         {'R&B/Soul', 'Fransk', 'Downtempo', 'Jazz'})
+                         {'R&B/Soul', 'French', 'Downtempo', 'Jazz'})
         self.groups()
         fresh = PlaylistGenreDialog(self.library, playlist)
         self.assertTrue(fresh._choices['jazz'][1].props.active)
@@ -287,6 +287,7 @@ class LibraryBrowseTests(unittest.TestCase):
     def test_grid_keeps_all_live_genres_and_has_fransk_when_empty(self):
         view = GenreGrid(self.app, self.library)
         self.assertEqual([g.key for g in view._model], ['fransk'])
+        self.assertEqual(view._model[0].props.name, 'French')
         for index in range(30):
             self.song(str(index), [f'Genre {index:02}'])
         self.groups()
