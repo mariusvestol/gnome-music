@@ -8,11 +8,20 @@ the existing GTK/libadwaita interface and adds:
 - **Home**: the opening tab shows your playlists, recently played albums,
   genre shortcuts and albums from your library. Listening history stays
   local and survives restarts; existing Tracker play history is included.
-- **Genres**: browse the standard Genre metadata in your music files, then
-  sort songs by title, artist or album. New or changed tags appear after
+- **Genres**: colorful rounded cards open collections of albums, circular
+  artist cards, songs and labeled playlists. Genres also appear in the main
+  search alongside albums, artists and songs. Use See All to browse a full
+  collection or sort its songs by title, artist or album.
+  Collections use the standard Genre metadata in your music files.
+  New or changed tags appear after
   Tracker indexes them. Empty tags appear under Uncategorized; multiple
   genre values and semicolon-separated labels are supported. Names such as
   R&B/Soul stay intact. Music does not assign or rewrite genre tags.
+  A playlist's **… → Genres** menu lets you choose several genres or add your
+  own. Labels are saved locally by playlist ID, survive renaming/restarts,
+  and do not change the playlist's songs. **Fransk** is always available;
+  French and Français tags are grouped under the same category. Empty
+  categories explain how to add content instead of inventing recommendations.
   Double-click a song, use Play, or use the usual song menu. Changing genre,
   sorting or retagging files leaves the playing queue intact. Alt+1 through
   Alt+5 open Home, Albums, Artists, Playlists and Genres respectively.

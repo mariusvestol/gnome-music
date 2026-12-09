@@ -27,10 +27,13 @@ from enum import IntEnum
 from typing import Optional
 import typing
 
-from gi.repository import Adw, GObject, Gtk
+from gi.repository import Adw, Gio, GObject, Gtk
 from gettext import gettext as _
 
 from gnomemusic.search import Search
+from gnomemusic.librarybrowse import Genre, sync_store
+from gnomemusic.signals import connect_weak
+from gnomemusic.widgets.genrecard import GenreCard
 from gnomemusic.utils import ArtSize
 from gnomemusic.widgets.albumcover import AlbumCover
 from gnomemusic.widgets.albumnavigationpage import AlbumNavigationPage
@@ -99,6 +102,23 @@ class SearchView(Adw.NavigationPage):
         self._window = application.props.window
         self._navigation_view = self._window.props.navigation_view
         self._headerbar = self._window.props.headerbar
+        self._search = application.props.search
+        self._library = self._window._library_browse
+        self._genre_model = Gio.ListStore.new(Genre)
+        self._genre_section = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=12,
+            margin_bottom=24, visible=False)
+        self._genre_section.append(Gtk.Label(
+            label=_('Genres'), xalign=0, css_classes=['search-header']))
+        self._genre_flowbox = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+            min_children_per_line=1, max_children_per_line=3,
+            row_spacing=12, column_spacing=12)
+        self._genre_flowbox.bind_model(
+            self._genre_model, lambda group: GenreCard(
+                group, lambda g: self._window.show_genre(g.key)))
+        self._genre_section.append(self._genre_flowbox)
+        self._artist_header.get_parent().prepend(self._genre_section)
 
         self._search_headerbar = SearchHeaderBar(self._application)
         self._search_toolbar_view.add_top_bar(self._search_headerbar)
@@ -145,6 +165,14 @@ class SearchView(Adw.NavigationPage):
 
         self._set_empty_status_page()
         self._stack.props.visible_child_name = "status"
+        connect_weak(self._search, 'notify::query', self._refresh_genres)
+        connect_weak(self._library, 'changed', self._refresh_genres)
+
+    def _refresh_genres(self, *args):
+        sync_store(self._genre_model, self._library.matching_genres(
+            self._search.props.query))
+        self._genre_section.props.visible = len(self._genre_model) > 0
+        self._check_visibility()
 
     def _core_filter(self, coreitem, coremodel, nr_items):
         if coremodel.get_n_items() <= 5:
@@ -220,7 +248,7 @@ class SearchView(Adw.NavigationPage):
         self._status_page.props.title = _("No Search Started")
         self._status_page.props.description = _(
             "Use the searchbar to start searching for "
-            "albums, artists or songs")
+            "albums, artists, songs or genres")
 
     def _set_no_result_status_page(self) -> None:
         self._status_page.props.title = _("No Results Found")
@@ -230,10 +258,14 @@ class SearchView(Adw.NavigationPage):
     def _check_visibility(self):
         if not self.props.search_mode_active:
             return
+        if not self._search.props.query.strip():
+            self.props.search_state = Search.State.NONE
+            return
 
         items_found = (self._model.get_n_items() > 0
                        or self._artist_model.get_n_items() > 0
-                       or self._album_model.get_n_items() > 0)
+                       or self._album_model.get_n_items() > 0
+                       or self._genre_model.get_n_items() > 0)
         if items_found:
             self.props.search_state = Search.State.RESULT
         else:

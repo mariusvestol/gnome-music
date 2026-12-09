@@ -49,6 +49,30 @@ class PlaylistCard(Gtk.Button):
             '%d song', '%d songs', count) % count
 
 
+def album_card(application, album):
+    button = Gtk.Button(css_classes=['flat', 'home-album'])
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    cover = Gtk.Image()
+    cover.set_size_request(ArtSize.MEDIUM.width, ArtSize.MEDIUM.height)
+    CoverPaintable.new_for_image(cover, ArtSize.MEDIUM,
+                                 DefaultIconType.ALBUM)
+    cover.props.paintable.props.coreobject = album
+    box.append(cover)
+    for prop, style in (('title', 'heading'), ('artist', 'dim-label')):
+        text = label('', style)
+        text.props.max_width_chars = 22
+        album.bind_property(prop, text, 'label',
+                            GObject.BindingFlags.SYNC_CREATE)
+        box.append(text)
+    button.props.child = box
+    button.props.tooltip_text = '{} — {}'.format(
+        album.props.title, album.props.artist)
+    button.connect('clicked', lambda *_: application.props.window.props
+                   .navigation_view.push(AlbumNavigationPage(
+                       application, album)))
+    return button
+
+
 class HomeView(Adw.Bin):
     title = GObject.Property(type=str, default=_('Home'))
     icon_name = GObject.Property(type=str, default='user-home-symbolic')
@@ -132,7 +156,9 @@ class HomeView(Adw.Bin):
         return section
 
     def _replace(self, box, items, factory):
-        if self._contents.get(box) == items:
+        previous = self._contents.get(box, [])
+        if len(previous) == len(items) and all(
+                old is new for old, new in zip(previous, items)):
             return
         self._contents[box] = items
         while box.get_first_child():
@@ -141,26 +167,7 @@ class HomeView(Adw.Bin):
             box.append(factory(item))
 
     def _album_card(self, album):
-        button = Gtk.Button(css_classes=['flat', 'home-album'])
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        cover = Gtk.Image()
-        cover.set_size_request(ArtSize.MEDIUM.width, ArtSize.MEDIUM.height)
-        CoverPaintable.new_for_image(cover, ArtSize.MEDIUM,
-                                     DefaultIconType.ALBUM)
-        cover.props.paintable.props.coreobject = album
-        box.append(cover)
-        for prop, style in (('title', 'heading'), ('artist', 'dim-label')):
-            text = label('', style)
-            text.props.max_width_chars = 22
-            album.bind_property(prop, text, 'label',
-                                GObject.BindingFlags.SYNC_CREATE)
-            box.append(text)
-        button.props.child = box
-        button.props.tooltip_text = '{} — {}'.format(
-            album.props.title, album.props.artist)
-        button.connect('clicked', lambda *_: self._window.props.navigation_view
-                       .push(AlbumNavigationPage(self._app, album)))
-        return button
+        return album_card(self._app, album)
 
     def _genre_card(self, group):
         button = Gtk.Button(css_classes=['flat', 'home-genre'])

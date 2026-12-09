@@ -3,12 +3,11 @@
 data/org.gnome.Music.appdata.xml.in.in
 data/org.gnome.Music.desktop.in.in
 data/org.gnome.Music.gschema.xml
-data/ui/AlbumsSearchNavigationPage.ui
 data/ui/AlbumWidget.ui
+data/ui/AlbumsSearchNavigationPage.ui
 data/ui/ArtistsSearchNavigationPage.ui
 data/ui/ArtistsView.ui
 data/ui/HeaderBar.ui
-data/ui/help-overlay.ui
 data/ui/PlayerToolbar.ui
 data/ui/PlaylistControls.ui
 data/ui/PlaylistDialog.ui
@@ -17,6 +16,7 @@ data/ui/SearchHeaderBar.ui
 data/ui/SearchView.ui
 data/ui/SongWidgetMenu.ui
 data/ui/StatusNavigationPage.ui
+data/ui/help-overlay.ui
 gnomemusic/__init__.py
 gnomemusic/about.py
 gnomemusic/application.py
@@ -31,6 +31,7 @@ gnomemusic/songtoast.py
 gnomemusic/utils.py
 gnomemusic/views/albumsview.py
 gnomemusic/views/artistsview.py
+gnomemusic/views/genresongsview.py
 gnomemusic/views/genresview.py
 gnomemusic/views/homeview.py
 gnomemusic/views/playlistsview.py
@@ -39,10 +40,13 @@ gnomemusic/widgets/albumwidget.py
 gnomemusic/widgets/appearancepage.py
 gnomemusic/widgets/currentsongcontrols.py
 gnomemusic/widgets/discbox.py
+gnomemusic/widgets/genrecard.py
+gnomemusic/widgets/genrenavigationpage.py
 gnomemusic/widgets/headerbar.py
 gnomemusic/widgets/playertoolbar.py
 gnomemusic/widgets/playlistcontrols.py
 gnomemusic/widgets/playlistdialog.py
+gnomemusic/widgets/playlistgenredialog.py
 gnomemusic/widgets/preferencesdialog.py
 gnomemusic/widgets/queuepanel.py
 gnomemusic/widgets/searchheaderbar.py

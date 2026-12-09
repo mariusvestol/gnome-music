@@ -7,6 +7,15 @@
         <value nick="shuffle" value="3"/>
     </enum>
     <schema path="/org/gnome/Music/" id="org.gnome.Music" gettext-domain="org.gnome.Music">
+        <key type="a{sas}" name="playlist-genres">
+            <default>{}</default>
+            <summary>Genre labels for playlists</summary>
+            <description>Local genre labels keyed by the stable playlist ID.</description>
+        </key>
+        <key type="as" name="custom-genres">
+            <default>['Fransk']</default>
+            <summary>Genres kept in the browser even when empty</summary>
+        </key>
         <key type="a(sx)" name="recently-played">
             <default>[]</default>
             <summary>Recently played song URLs and timestamps</summary>

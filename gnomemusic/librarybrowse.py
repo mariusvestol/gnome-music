@@ -10,7 +10,9 @@ import unicodedata
 from gi.repository import Gio, GLib, GObject
 
 from gnomemusic.corealbum import CoreAlbum
+from gnomemusic.coreartist import CoreArtist
 from gnomemusic.coresong import CoreSong
+from gnomemusic.grilowrappers.grltrackerplaylists import Playlist
 from gnomemusic.signals import connect_weak, weak_callback
 
 
@@ -18,16 +20,23 @@ def normalized(text):
     return unicodedata.normalize('NFKC', ' '.join(text.split())).casefold()
 
 
-def song_genres(song):
+def genre_labels(values):
     # Semicolons support multiple labels stored in a single Genre field.
     # Slashes and commas can belong to names (e.g. R&B/Soul), so keep them.
     result = {}
-    for value in song.props.genres or ():
+    for value in values:
         for part in re.split(r'[;\x1f]', value or ''):
             name = ' '.join(part.split())
             if name:
-                result.setdefault(normalized(name), name)
+                key = normalized(name)
+                if key in ('fransk', 'french', 'français'):
+                    key, name = 'fransk', 'Fransk'
+                result.setdefault(key, name)
     return result
+
+
+def song_genres(song):
+    return genre_labels(song.props.genres or ())
 
 
 def sync_store(store, items):
@@ -56,6 +65,9 @@ class Genre(GObject.Object):
         self.key = key
         self.songs = (songs if songs is not None
                       else Gio.ListStore.new(CoreSong))
+        self.albums = Gio.ListStore.new(CoreAlbum)
+        self.artists = Gio.ListStore.new(CoreArtist)
+        self.playlists = Gio.ListStore.new(Playlist)
 
 
 class LibraryBrowse(GObject.Object):
@@ -77,12 +89,51 @@ class LibraryBrowse(GObject.Object):
         self._groups = {
             None: Genre(None, _('All Genres'), self._core.props.songs)}
         self._handlers = []
-        for model in (self._core.props.songs, self._core.props.albums_sort):
+        for model in (self._core.props.songs, self._core.props.albums_sort,
+                      self._core.props.artists_sort,
+                      self._core.props.playlists_sort):
             self._handlers.append((model, connect_weak(
                 model, 'items-changed', self._schedule)))
         self._handlers.append((self._player, connect_weak(
             self._player, 'song-changed', self._song_played)))
+        for key in ('playlist-genres', 'custom-genres'):
+            self._handlers.append((self._settings, connect_weak(
+                self._settings, 'changed::' + key, self._schedule)))
         self.refresh()
+
+    @staticmethod
+    def playlist_key(playlist):
+        return playlist.props.pl_id or (
+            'smart:' + (playlist.props.tag_text or ''))
+
+    def playlist_genres(self, playlist):
+        saved = self._settings.get_value('playlist-genres').unpack()
+        return list(genre_labels(saved.get(self.playlist_key(playlist), []))
+                    .values())
+
+    def set_playlist_genres(self, playlist, labels):
+        saved = self._settings.get_value('playlist-genres').unpack()
+        key = self.playlist_key(playlist)
+        labels = list(genre_labels(labels).values())
+        if labels:
+            saved[key] = labels
+        else:
+            saved.pop(key, None)
+        self._settings.set_value(
+            'playlist-genres', GLib.Variant('a{sas}', saved))
+
+    def get_genre(self, key):
+        return self._groups.get(key)
+
+    def matching_genres(self, query):
+        query = normalized(query)
+        if not query:
+            return []
+        return [group for group in self.genres if group.key is not None
+                and (query in normalized(group.props.name)
+                     or (group.key == 'fransk'
+                         and any(query in alias for alias in
+                                 ('french', 'français'))))]
 
     def _schedule(self, *args):
         if not self._pending:
@@ -119,7 +170,17 @@ class LibraryBrowse(GObject.Object):
                     song, 'notify', self._metadata_changed))
 
         grouped = defaultdict(list)
-        labels = {}
+        labels = genre_labels(self._settings.get_strv('custom-genres'))
+        for key in labels:
+            grouped[key] = []
+        tagged_playlists = defaultdict(list)
+        saved = self._settings.get_value('playlist-genres').unpack()
+        for playlist in self._core.props.playlists_sort:
+            tags = genre_labels(saved.get(self.playlist_key(playlist), []))
+            for key, name in tags.items():
+                labels.setdefault(key, name)
+                grouped.setdefault(key, [])
+                tagged_playlists[key].append(playlist)
         for song in songs:
             genres = song_genres(song) or {'': _('Uncategorized')}
             for key, label in genres.items():
@@ -129,6 +190,8 @@ class LibraryBrowse(GObject.Object):
         for key, group in list(self._groups.items()):
             if key is not None and key not in grouped:
                 sync_store(group.songs, [])
+                for model in (group.albums, group.artists, group.playlists):
+                    sync_store(model, [])
                 del self._groups[key]
         for key, members in grouped.items():
             if key not in self._groups:
@@ -137,6 +200,7 @@ class LibraryBrowse(GObject.Object):
             group.props.name = labels[key]
             group.props.count = len(members)
             sync_store(group.songs, members)
+            sync_store(group.playlists, tagged_playlists[key])
         groups = [self._groups[None]] + [self._groups[key] for key in sorted(
             grouped, key=lambda key: (key == '', key))]
         sync_store(self.genres, groups)
@@ -148,20 +212,38 @@ class LibraryBrowse(GObject.Object):
             title = normalized(album.props.title)
             by_key[(title, normalized(album.props.artist))] = album
             by_title[title].append(album)
+
+        def album_for(song):
+            title = normalized(song.props.album)
+            artist = normalized(song.props.album_artist or song.props.artist)
+            album = by_key.get((title, artist))
+            if album is None and len(by_title[title]) == 1:
+                album = by_title[title][0]
+            return album
+
+        song_albums = {id(song): album_for(song) for song in songs}
+        artists = list(self._core.props.artists_sort)
+        for group in self.genres:
+            member_albums = {id(song_albums[id(song)]) for song in group.songs
+                             if song_albums.get(id(song)) is not None}
+            artist_names = set()
+            for song in group.songs:
+                artist_names.add(normalized(song.props.artist))
+                artist_names.add(normalized(song.props.album_artist))
+            sync_store(group.albums, [
+                a for a in albums if id(a) in member_albums])
+            sync_store(group.artists, [
+                a for a in artists if normalized(a.props.artist)
+                in artist_names])
+
         recent = {}
         for song in songs:
             stamp = self._history.get(song.props.url, 0)
             played = song.props.last_played
             if played is not None:
                 stamp = max(stamp, played.to_unix())
-            if not stamp:
-                continue
-            title = normalized(song.props.album)
-            artist = normalized(song.props.album_artist or song.props.artist)
-            album = by_key.get((title, artist))
-            if album is None and len(by_title[title]) == 1:
-                album = by_title[title][0]
-            if album is not None:
+            album = song_albums[id(song)]
+            if stamp and album is not None:
                 old = recent.get(id(album), (0, album))
                 recent[id(album)] = (max(stamp, old[0]), album)
         ordered = sorted(

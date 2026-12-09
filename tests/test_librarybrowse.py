@@ -6,13 +6,19 @@ from unittest.mock import Mock, patch
 
 import test_queue_audio as playback_fixture
 from test_queue_audio import CALLBACK_ERRORS, spin
-from gi.repository import Gio, GLib, GObject, Grl, Gtk
+from gi.repository import Adw, Gio, GLib, GObject, Grl, Gtk
 from gnomemusic.corealbum import CoreAlbum
+from gnomemusic.coreartist import CoreArtist
+from gnomemusic.grilowrappers.grltrackerplaylists import Playlist
+from gnomemusic.widgets.playlistgenredialog import PlaylistGenreDialog
+from gnomemusic.views.searchview import SearchView
+from gnomemusic.views.genresview import GenresView as GenreGrid
+from gnomemusic.widgets.genrenavigationpage import GenreNavigationPage
 from gnomemusic.coremodel import CoreModel
 from gnomemusic.coresong import CoreSong
 from gnomemusic.librarybrowse import LibraryBrowse, song_genres
 from gnomemusic.search import Search
-from gnomemusic.views.genresview import GenresView
+from gnomemusic.views.genresongsview import GenreSongsView as GenresView
 from gnomemusic.widgets.songwidget import SongWidget
 
 
@@ -26,6 +32,8 @@ class LibraryBrowseTests(unittest.TestCase):
         CALLBACK_ERRORS.clear()
         self.settings = Gio.Settings.new('org.gnome.Music')
         self.settings.reset('recently-played')
+        self.settings.reset('playlist-genres')
+        self.settings.reset('custom-genres')
         self.app = SimpleNamespace(props=SimpleNamespace(
             settings=self.settings, player=PlayerStub(), search=Search(),
             log=logging.getLogger('test'), window=Mock(),
@@ -76,7 +84,7 @@ class LibraryBrowseTests(unittest.TestCase):
         tagged = self.song('One', [' Electronic ; HOUSE ; electronic ', 'R&B/Soul'])
         untagged = self.song('Two')
         groups = self.groups()
-        self.assertEqual(set(groups), {None, 'electronic', 'house', 'r&b/soul', ''})
+        self.assertEqual(set(groups), {None, 'fransk', 'electronic', 'house', 'r&b/soul', ''})
         self.assertEqual(groups[''].songs[0], untagged)
         self.assertEqual(song_genres(tagged)['r&b/soul'], 'R&B/Soul')
         media = tagged.props.media
@@ -87,7 +95,7 @@ class LibraryBrowseTests(unittest.TestCase):
         self.assertNotIn('electronic', groups)
         self.assertIn('classical', groups)
         self.songs.remove_all()
-        self.assertEqual(set(self.groups()), {None})
+        self.assertEqual(set(self.groups()), {None, 'fransk'})
         self.app.props.coregrilo.writeback_tracker.assert_not_called()
 
     def test_selected_genre_survives_insertions_and_falls_back_if_removed(self):
@@ -200,6 +208,132 @@ class LibraryBrowseTests(unittest.TestCase):
         view.select_genre('pop')
         spin(.1)
         window.destroy()
+
+    def playlist(self, identifier, title='Playlist'):
+        self.app.props.notificationmanager = Mock()
+        media = Grl.Media.container_new()
+        media.set_id(identifier)
+        media.set_creation_date(GLib.DateTime.new_now_utc())
+        media.set_title(title)
+        playlist = Playlist(media=media, application=self.app,
+            tracker_wrapper=SimpleNamespace(props=SimpleNamespace(local_db=Mock())))
+        self.core.props.playlists.append(playlist)
+        return playlist
+
+    def test_playlist_genres_persist_by_id_and_do_not_retag_songs(self):
+        song = self.song('One', ['Rock'])
+        first = self.playlist('urn:playlist:one', 'Same name')
+        second = self.playlist('urn:playlist:two', 'Same name')
+        self.library.set_playlist_genres(first, ['French', ' rock ', 'ROCK'])
+        groups = self.groups()
+        self.assertEqual(self.library.playlist_genres(first), ['Fransk', 'rock'])
+        self.assertEqual(list(groups['fransk'].playlists), [first])
+        self.assertEqual(self.library.playlist_genres(second), [])
+        self.assertEqual(song.props.genres, ('Rock',))
+        self.assertIsNone(first._model)  # Labeling never loads playlist tracks.
+        first._title = 'Renamed'
+        self.library.close()
+        self.library = LibraryBrowse(self.app)
+        self.assertEqual(self.library.playlist_genres(first), ['Fransk', 'rock'])
+        self.assertEqual(list(self.library.get_genre('fransk').playlists), [first])
+        self.core.props.playlists.remove(0)
+        self.groups()
+        self.assertEqual(list(self.library.get_genre('fransk').playlists), [])
+        self.app.props.coregrilo.writeback_tracker.assert_not_called()
+
+    def test_genre_collections_contain_matching_albums_and_round_artist_models(self):
+        first = self.album('Shared title', 'One artist')
+        self.album('Shared title', 'Other artist')
+        media = Grl.Media.container_new()
+        media.set_artist('One artist')
+        artist = CoreArtist(self.app, media)
+        artists = Gio.ListStore.new(CoreArtist)
+        artists.append(artist)
+        self.core.props.artists_proxy.append(artists)
+        song = self.song('One', ['Rock'], album='Shared title', artist='One artist')
+        group = self.groups()['rock']
+        self.assertEqual(list(group.albums), [first])
+        self.assertEqual(list(group.artists), [artist])
+        song.props.genres = ('Pop',)
+        self.groups()
+        self.assertEqual(list(group.albums), [])
+        self.assertEqual(list(group.artists), [])
+        self.assertEqual(list(self.library.get_genre('pop').albums), [first])
+
+    def test_playlist_dialog_preserves_ampersands_custom_labels_and_cancellation(self):
+        playlist = self.playlist('urn:test')
+        self.library.set_playlist_genres(playlist, ['R&B/Soul'])
+        self.groups()
+        dialog = PlaylistGenreDialog(self.library, playlist)
+        row = next(row for row in dialog._list if row.props.title == 'R&B/Soul')
+        self.assertFalse(row.props.use_markup)
+        dialog._choices['fransk'][1].props.active = True
+        self.assertEqual(self.library.playlist_genres(playlist), ['R&B/Soul'])
+        dialog._entry.props.text = 'Downtempo; Jazz'
+        dialog._save()
+        self.assertEqual(set(self.library.playlist_genres(playlist)),
+                         {'R&B/Soul', 'Fransk', 'Downtempo', 'Jazz'})
+        self.groups()
+        fresh = PlaylistGenreDialog(self.library, playlist)
+        self.assertTrue(fresh._choices['jazz'][1].props.active)
+        for _, checkbox in fresh._choices.values():
+            checkbox.props.active = False
+        fresh._save()
+        self.groups()
+        self.assertEqual(self.library.playlist_genres(playlist), [])
+        self.assertIsNotNone(self.library.get_genre('fransk'))
+        self.assertIsNone(self.library.get_genre('jazz'))
+
+    def test_grid_keeps_all_live_genres_and_has_fransk_when_empty(self):
+        view = GenreGrid(self.app, self.library)
+        self.assertEqual([g.key for g in view._model], ['fransk'])
+        for index in range(30):
+            self.song(str(index), [f'Genre {index:02}'])
+        self.groups()
+        self.assertEqual(len(view._model), 31)
+        self.assertEqual([g.key for g in view._model],
+                         [g.key for g in self.library.genres if g.key is not None])
+
+    def test_genre_only_search_is_a_result_and_clearing_removes_it(self):
+        class WindowStub(GObject.Object):
+            navigation_view = GObject.Property(type=Adw.NavigationView)
+            headerbar = GObject.Property(type=GObject.Object)
+            default_width = GObject.Property(type=int, default=1000)
+        window = WindowStub(navigation_view=Adw.NavigationView(), headerbar=Gtk.Box())
+        window._library_browse = self.library
+        window.show_genre = Mock()
+        self.app.props.window = window
+        self.app.props.coregrilo.search = Mock()
+        view = SearchView(self.app)
+        view.props.search_mode_active = True
+        self.app.props.search.props.query = 'FRAN'
+        self.assertEqual([g.key for g in view._genre_model], ['fransk'])
+        self.assertEqual(view.props.search_state, Search.State.RESULT)
+        card = view._genre_flowbox.get_first_child().get_child()
+        card.emit('clicked')
+        window.show_genre.assert_called_once_with('fransk')
+        self.app.props.search.props.query = 'French'
+        self.assertEqual(len(view._genre_model), 1)
+        self.app.props.search.props.query = 'no such genre'
+        self.assertEqual(view.props.search_state, Search.State.NO_RESULT)
+        self.app.props.search.props.query = ''
+        self.assertEqual(view.props.search_state, Search.State.NONE)
+        self.assertEqual(len(view._genre_model), 0)
+
+    def test_playlist_only_genre_landing_shows_playlist_without_invented_albums(self):
+        playlist = self.playlist('urn:test')
+        self.library.set_playlist_genres(playlist, ['Fransk'])
+        self.groups()
+        group = self.library.get_genre('fransk')
+        page = GenreNavigationPage(self.app, self.library, group)
+        self.assertTrue(page._sections['playlists'].props.visible)
+        self.assertFalse(page._sections['albums'].props.visible)
+        self.assertFalse(page._sections['songs'].props.visible)
+        self.assertFalse(page._empty.props.visible)
+        self.library.set_playlist_genres(playlist, [])
+        self.groups()
+        self.assertFalse(page._sections['playlists'].props.visible)
+        self.assertTrue(page._empty.props.visible)
 
 
 class GenrePlaybackTests(unittest.TestCase):

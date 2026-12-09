@@ -2,6 +2,10 @@
 <interface>
   <menu id="playlistMenu">
     <item>
+      <attribute name="label" translatable="yes">Genres…</attribute>
+      <attribute name="action">win.playlist_genres</attribute>
+    </item>
+    <item>
       <attribute name="label" translatable="yes">_Play</attribute>
       <attribute name="action">win.playlist_play</attribute>
     </item>

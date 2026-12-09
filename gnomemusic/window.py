@@ -118,8 +118,15 @@ class Window(Adw.ApplicationWindow):
         self.views[View.PLAYLIST].select_playlist(playlist)
 
     def show_genre(self, key):
-        self.show_library('genres')
-        self.views[View.GENRE].select_genre(key)
+        if key is None:
+            self.show_library('genres')
+            return
+        group = self._library_browse.get_genre(key)
+        if group is not None:
+            from gnomemusic.widgets.genrenavigationpage import (
+                GenreNavigationPage)
+            self._navigation_view.push(GenreNavigationPage(
+                self._app, self._library_browse, group))
 
     def show_album(self, song):
         from gnomemusic.widgets.albumnavigationpage import AlbumNavigationPage

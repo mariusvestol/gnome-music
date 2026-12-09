@@ -44,13 +44,15 @@ class SearchHeaderBar(Adw.Bin):
         super().__init__()
 
         self._coregrilo = application.props.coregrilo
+        self._search = application.props.search
 
         self._entry = Gtk.SearchEntry()
         self._entry.props.placeholder_text = _(
-            "Search songs, artists and albums")
+            "Search songs, artists, albums and genres")
         self._entry.props.halign = Gtk.Align.CENTER
         self._entry.props.visible = True
-        self._entry.props.width_request = 500
+        self._entry.props.width_request = 240
+        self._entry.props.hexpand = True
         self._entry.props.search_delay = 250
         self._search_header_bar.props.title_widget = self._entry
 
@@ -71,6 +73,7 @@ class SearchHeaderBar(Adw.Bin):
 
     def _search_entry_changed(self, widget: Gtk.SearchEntry) -> bool:
         search_term = self._entry.get_text()
+        self._search.props.query = search_term
         if search_term != "":
             self._coregrilo.search(search_term)
         else:

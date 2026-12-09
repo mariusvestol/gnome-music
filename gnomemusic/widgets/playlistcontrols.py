@@ -28,6 +28,9 @@ from gi.repository import Gdk, GObject, Gio, Gtk
 
 from gnomemusic.grilowrappers.grltrackerplaylists import Playlist
 from gnomemusic.playlisttoast import PlaylistToast
+from gnomemusic.librarybrowse import genre_labels
+from gnomemusic.signals import connect_weak
+from gnomemusic.widgets.playlistgenredialog import PlaylistGenreDialog
 
 
 @Gtk.Template(resource_path='/org/gnome/Music/ui/PlaylistControls.ui')
@@ -52,6 +55,15 @@ class PlaylistControls(Gtk.Box):
         self._playlist = None
         self._count_id = 0
         self._binding_count = None
+        self._genre_dialog = None
+        self._genre_labels = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE, margin_top=8,
+            min_children_per_line=1, max_children_per_line=5,
+            row_spacing=6, column_spacing=6, visible=False)
+        self._genre_signature = None
+        self.insert_child_after(self._genre_labels, self._songs_count_label)
+        self._genres_action = Gio.SimpleAction.new('playlist_genres', None)
+        self._genres_action.connect('activate', self._edit_genres)
 
         self._delete_action = Gio.SimpleAction.new("playlist_delete", None)
         self._delete_action.connect("activate", self._on_delete_action)
@@ -91,6 +103,31 @@ class PlaylistControls(Gtk.Box):
         self._window.add_action(self._delete_action)
         self._window.add_action(self._play_action)
         self._window.add_action(self._rename_action)
+        self._window.add_action(self._genres_action)
+        self._library = self._window._library_browse
+        connect_weak(self._library, 'changed', self._update_genres)
+
+    def _edit_genres(self, *args):
+        self._genre_dialog = PlaylistGenreDialog(self._library, self._playlist)
+        self._genre_dialog.present(self._window)
+
+    def _update_genres(self, *args):
+        tags = (genre_labels(self._library.playlist_genres(self._playlist))
+                if self._playlist is not None else {})
+        signature = tuple(tags.items())
+        if signature == self._genre_signature:
+            return
+        self._genre_signature = signature
+        self._genre_labels.props.visible = bool(tags)
+        while self._genre_labels.get_first_child():
+            self._genre_labels.remove(self._genre_labels.get_first_child())
+        if self._playlist is None:
+            return
+        for key, name in tags.items():
+            button = Gtk.Button(label=name, css_classes=['pill', 'flat'])
+            button.connect(
+                'clicked', lambda _, k=key: self._window.show_genre(k))
+            self._genre_labels.append(button)
 
     def _on_delete_action(self, menutime, data=None):
         active_core_object = self._coremodel.props.active_core_object
@@ -184,3 +221,4 @@ class PlaylistControls(Gtk.Box):
         self._count_id = self._playlist.connect(
             "notify::count", self._on_songs_count_changed)
         self._on_songs_count_changed(None)
+        self._update_genres()
