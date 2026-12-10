@@ -425,6 +425,10 @@ class AudiobookPlaybackTests(unittest.TestCase):
             host.destroy()
 
     def test_reader_centers_wrapped_rows_after_long_jumps_and_cancels_motion(self):
+        settings = Gtk.Settings.get_default()
+        self.addCleanup(setattr, settings.props, 'gtk_enable_animations',
+                        settings.props.gtk_enable_animations)
+        settings.props.gtk_enable_animations = True
         data = document('', 9840)
         for index, segment in enumerate(data['segments']):
             segment['text'] *= 1 + index % 5
@@ -445,10 +449,33 @@ class AudiobookPlaybackTests(unittest.TestCase):
                 fixture.spin(.05)
                 self.assertEqual(view._active, index)
                 self.assertIn(index, view._rows)
+                self.assertTrue(view._rows[index].get_mapped())
                 self.assertAlmostEqual(scroll._adjustment.get_value(),
                                        scroll._target(index), delta=4)
                 self.assertEqual(scroll._settle_tick, 0)
                 self.assertLess(len(view._rows), 250)
+                # Follow several sentences after each deep jump. Gtk can
+                # change the adjustment origin as it measures nearby rows.
+                # A cached, unmapped label may still have a plausible old
+                # allocation, so verify the actual displayed row as well.
+                for following in range(index + 1, index + 5):
+                    scroll.scroll_to(following, animate=True)
+                    self.assertTrue(fixture.spin(2, lambda:
+                        scroll._animation.get_state()
+                        != Adw.AnimationState.PLAYING
+                        and scroll._settle_tick == 0))
+                    fixture.spin(.05)
+                    self.assertTrue(view._rows[following].get_mapped())
+                    self.assertAlmostEqual(
+                        scroll._adjustment.get_value(),
+                        scroll._target(following), delta=4)
+                # Include a previously laid-out row now hidden in GTK's
+                # cache; it must not be used as a screen-space destination.
+                for cached, label in view._rows.items():
+                    if not label.get_mapped():
+                        self.assertIsNone(scroll._target(cached))
+            scroll.scroll_to(20)
+            self.assertTrue(fixture.spin(2, lambda: scroll._settle_tick == 0))
             settings = Gtk.Settings.get_default()
             previous = settings.props.gtk_enable_animations
             try:
