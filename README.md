@@ -127,27 +127,34 @@ cover image, transcription service, server or internet connection is required.
 This version treats one MP3 as one book. Chapters are positions within that
 recording, so playback naturally continues from one chapter to the next.
 
-1. Open **Audiobooks → + (Add Audiobook)** and select an MP3 or JSON file.
-2. Selecting `book.mp3` also checks for `book.json` in the same folder. If
-   there is no usable JSON, the book still plays normally.
-3. Selecting a JSON file uses its `audioFile` field to locate the MP3,
-   relative to the JSON file's folder. Names need not match: the existing
-   `sync-full.json` pointing to `lever-cbr.mp3` works directly.
-4. Open a book and use the document button **Add or Replace Text (JSON)**
-   to attach text later. This preserves the book's listening position.
+Manage books through **`~/Audiobooks`**, separately from `~/Music`.
+There are no import, attach or remove buttons in Music:
 
-Files are linked in place, not copied or modified. Keep them in a stable local
-folder, for example `~/Audiobooks/My Book/`. Put books outside your indexed
-Music folder if you do not want Tracker to also list them as songs.
-Removing a book through **… → Remove from Audiobooks** only removes its
-catalog entry and saved position; it never deletes the MP3 or JSON.
+1. Create a folder for a book and place its MP3 there. An MP3 alone works.
+2. Add an optional JSON beside it. Matching names (`book.mp3` / `book.json`)
+   work, or JSON can name the MP3 using `audioFile` (for example,
+   `sync-full.json` pointing to `lever-cbr.mp3`). A folder containing exactly
+   one MP3 and one JSON also forms a pair; an explicit `audioFile` must still
+   refer to that MP3.
+3. Open **Audiobooks**. Music discovers files and follows additions, changes,
+   renames and removals while this section is open. Changes made while it is
+   closed are picked up next time you open it.
+4. Select a book to prepare it in the bottom player, then press **Play**.
+   Playback controls and the timer live in that shared player. The reader
+   keeps the chapter selector and synchronized text.
 
-Example folder:
+Subfolders are supported. Hidden folders and directory symlinks are skipped;
+individual MP3/JSON symlinks work without copying or changing the originals.
+To remove a book, move its MP3 or book folder outside `~/Audiobooks`, or delete
+it in the file manager. Renames/moves within the library retain listening
+progress when the file keeps its filesystem identity. Removing a book from
+this folder also removes its saved catalog entry.
 
 ```text
-My Book/
-  book.mp3
-  book.json      (optional)
+~/Audiobooks/
+  My Book/
+    book.mp3
+    book.json      (optional)
 ```
 
 Example `book.json` (UTF-8):
@@ -179,9 +186,8 @@ Example `book.json` (UTF-8):
 - `chapters` and `segments` may each be omitted or empty. Chapters have
   `title` and `start`, with optional `level` (`chapter` or `part`). Existing
   `segmentIndex`, segment `id` and `language` fields are accepted but are
-  not needed for playback. `audioFile` is required when importing via JSON;
-  it may be omitted when explicitly attaching JSON to an already chosen MP3.
-  If supplied, it must refer to that MP3.
+  not needed for playback. `audioFile` is optional for matching filenames
+  or a folder with one MP3/JSON pair. If supplied, it must refer to that MP3.
 - JSON is validated before use (16 MiB, 100,000 passages and 2,000 chapter
   markers maximum). Missing or invalid text displays a message and leaves
   audio available. Music does not generate timestamps or run speech models.
@@ -206,18 +212,23 @@ and at most every 15 seconds during continuous playback. A crash may lose
 those last few seconds. Finished books start from the beginning on Play.
 The catalog is `$XDG_DATA_HOME/gnome-music-mod/audiobooks.json` (normally
 `~/.local/share/gnome-music-mod/audiobooks.json`). It contains paths and
-progress, not copies of audio or text. Reimporting the same MP3 updates its
+progress, not copies of audio or text. Adding or replacing JSON updates the
 text association without duplicating the book or resetting progress.
 
 Audiobooks share Music's GStreamer deck, equalizer, volume and media controls.
 The music queue is preserved; **Resume Music** returns to it. Crossfade,
 shuffle and music play counts do not apply to books. Transcript JSON is read
 on demand off the UI thread. GTK creates only the text rows it needs. Text
-and reader update timers are released when leaving the reader. There is no book
-scanner, network request, separate player, background process or new runtime
-dependency. Closing Music stops playback and all updates.
+and reader update timers are released when leaving the reader. Folder discovery
+runs off the UI thread and inspects filenames/stat data, without decoding MP3s.
+Only new or changed JSON metadata is read. Native filesystem notifications
+trigger debounced updates; there is no periodic folder polling. Folder watches
+and pending work are cancelled when leaving Audiobooks. There is no network
+request, separate player, background service or new runtime dependency.
+Closing Music stops playback and all updates.
 
 Implementation is separated into `audiobooks.py` (format/catalog),
+`audiobookfiles.py` (folder discovery/monitoring),
 `audiobookplayer.py` (resume and transport integration) and
 `views/audiobooksview.py` (shelf/import/reader).
 

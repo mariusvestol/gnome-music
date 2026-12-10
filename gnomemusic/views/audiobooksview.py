@@ -8,7 +8,8 @@ import weakref
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from gnomemusic.audiobooks import (
-    check_audio_match, format_time, load_transcript, prepare_import)
+    check_audio_match, format_time, load_transcript)
+from gnomemusic.audiobookfiles import FolderLibrary
 from gnomemusic.gstplayer import Playback
 from gnomemusic.widgets.readerscroll import ReaderScroll
 
@@ -66,6 +67,7 @@ class AudiobooksView(Adw.Bin):
         self._job_serial = 0
         self._updating_chapter = False
         self._built = False
+        self._folder_library = None
         self._stack = Gtk.Stack()
         self.props.child = self._stack
         self.connect('map', self._on_map)
@@ -94,22 +96,19 @@ class AudiobooksView(Adw.Bin):
         header = Gtk.Box(spacing=12)
         header.append(Gtk.Label(label=_('Audiobooks'), xalign=0,
                                 hexpand=True, css_classes=['title-1']))
-        self._add = self._button(
-            'list-add-symbolic', _('Add Audiobook'), self._choose_import)
-        self._add.add_css_class('suggested-action')
-        header.append(self._add)
         body.append(header)
         body.append(Gtk.Label(
-            label=_('Your books, at your pace.'), xalign=0,
-            css_classes=['dim-label']))
+            label=str(self._player.audiobooks.folder), xalign=0,
+            selectable=True, wrap=True, css_classes=['dim-label']))
         self._shelf = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
                                   css_classes=['boxed-list'])
         body.append(self._shelf)
         self._empty = Adw.StatusPage(
             title=_('A Little Time for a Book'),
             icon_name='audio-x-generic-symbolic',
-            description=_('Add an MP3 to start listening. An optional JSON '
-                          'file adds chapters and text that follows along.'))
+            description=_('Place MP3 files in your Audiobooks folder. '
+                          'An optional JSON beside each book adds chapters '
+                          'and text that follows along.'))
         body.append(self._empty)
         self._resume = Gtk.Button(
             label=_('Resume Music'), halign=Gtk.Align.START)
@@ -130,41 +129,11 @@ class AudiobooksView(Adw.Bin):
                                   ellipsize=Pango.EllipsizeMode.END,
                                   css_classes=['title-2'])
         navigation.append(self._heading)
-        self._attach = self._button(
-            'document-open-symbolic', _('Add or Replace Text (JSON)'),
-            self._choose_transcript)
-        navigation.append(self._attach)
-        options = Gtk.MenuButton(icon_name='view-more-symbolic',
-                                 tooltip_text=_('Book Options'))
-        menu = Gio.Menu()
-        menu.append(_('Remove from Audiobooks'), 'book.remove')
-        action = Gio.SimpleAction.new('remove', None)
-        action.connect('activate', self._remove_book)
-        group = Gio.SimpleActionGroup()
-        group.add_action(action)
-        self.insert_action_group('book', group)
-        options.props.menu_model = menu
-        navigation.append(options)
         page.append(navigation)
         self._chapters = Gtk.DropDown(enable_search=True, hexpand=True,
                                       tooltip_text=_('Choose Chapter'))
         self._chapters.connect('notify::selected', self._select_chapter)
         page.append(self._chapters)
-        controls = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
-        controls.append(self._button(
-            'media-seek-backward-symbolic', _('Back 15 Seconds'),
-            lambda *_: self._skip(-15)))
-        self._play = self._button(
-            'media-playback-start-symbolic', _('Play'), self._toggle)
-        self._play.add_css_class('suggested-action')
-        self._play.add_css_class('circular')
-        controls.append(self._play)
-        controls.append(self._button(
-            'media-seek-forward-symbolic', _('Forward 15 Seconds'),
-            lambda *_: self._skip(15)))
-        page.append(controls)
-        self._position = Gtk.Label(css_classes=['dim-label', 'caption'])
-        page.append(self._position)
         self._notice = Gtk.Label(wrap=True, xalign=0, visible=False,
                                  css_classes=['dim-label'])
         page.append(self._notice)
@@ -172,7 +141,7 @@ class AudiobooksView(Adw.Bin):
         self._text_empty = Adw.StatusPage(
             title=_('Just Listen'), icon_name='audio-x-generic-symbolic',
             description=_('This book plays without text. '
-                          'Add a JSON file whenever you like.'))
+                          'Place a JSON beside the MP3 to follow along.'))
         self._reader_stack.add_named(self._text_empty, 'empty')
         factory = Gtk.SignalListItemFactory()
         factory.connect('setup', self._setup_text)
@@ -236,39 +205,11 @@ class AudiobooksView(Adw.Bin):
     def _toast(self, message):
         self._app.props.window.show_toast(message)
 
-    def _file_dialog(self, title, patterns, callback):
-        file_filter = Gtk.FileFilter(name=title)
-        for pattern in patterns:
-            file_filter.add_pattern(pattern)
-        filters = Gio.ListStore.new(Gtk.FileFilter)
-        filters.append(file_filter)
-        dialog = Gtk.FileDialog(title=title, filters=filters)
-
-        def selected(dialog, result):
-            try:
-                file = dialog.open_finish(result)
-                path = file.get_path()
-                if path is None:
-                    self._toast(_('Choose a local file.'))
-                    return
-                callback(Path(path))
-            except GLib.Error:
-                pass  # Dismissing the native chooser is not an import error.
-
-        dialog.open(self.get_root(), None, selected)
-
-    def _choose_import(self, *args):
-        self._file_dialog(
-            _('Add Audiobook'), ['*.mp3', '*.MP3', '*.json', '*.JSON'],
-            self.import_file)
-
     def _run_job(self, work, done):
         self._cancel_job()
         self._job = Gio.Cancellable()
         serial = self._job_serial
         result = []
-        self._add.props.sensitive = False
-        self._attach.props.sensitive = False
 
         def worker(task, source, data, cancellable):
             try:
@@ -282,8 +223,6 @@ class AudiobooksView(Adw.Bin):
             if serial != self._job_serial:
                 return
             self._job = None
-            self._add.props.sensitive = True
-            self._attach.props.sensitive = True
             value, error = result[0]
             done(value, error)
 
@@ -295,54 +234,27 @@ class AudiobooksView(Adw.Bin):
         if self._job:
             self._job.cancel()
             self._job = None
-        self._add.props.sensitive = True
-        self._attach.props.sensitive = True
 
-    def import_file(self, path):
-        """Import one local MP3 or the reader project's existing JSON."""
-        self._ensure_ui()
-
-        def done(result, error):
-            if error:
-                self._toast(error)
-                return
-            book, warning = result
-            try:
-                book = self._player.audiobooks.library.add(book)
-            except (OSError, ValueError) as error:
-                self._toast(str(error))
-                return
-            self.open_book(book)
-            if warning:
-                self._toast(_('Book added. Text could not be loaded.'))
-
-        self._run_job(lambda: prepare_import(path), done)
-
-    def open_book(self, book):
+    def open_book(self, book, *, select=True):
         self._ensure_ui()
         self._release_text()
         self._book = book
+        self._text_path = book.transcript
         self._heading.props.label = book.title
         self._heading.props.tooltip_text = book.title
         self._stack.props.visible_child_name = 'reader'
         self._update_notice('')
         self._text_empty.props.title = _('Just Listen')
         self._text_empty.props.description = _(
-            'This book plays without text. Add a JSON file whenever you like.')
+            'This book plays without text. '
+            'Place a JSON beside the MP3 to follow along.')
+        if select:
+            self._player.audiobooks.select(book)
         if book.transcript:
-            self._load_text(Path(book.transcript), attach=False)
+            self._load_text(Path(book.transcript))
         self._refresh()
 
-    def _choose_transcript(self, *args):
-        book = self._book
-
-        def selected(path):
-            if self._book is book:
-                self._load_text(path, attach=True)
-
-        self._file_dialog(_('Add Text (JSON)'), ['*.json', '*.JSON'], selected)
-
-    def _load_text(self, path, attach):
+    def _load_text(self, path):
         book = self._book
         self._update_notice(_('Loading text…'))
 
@@ -359,16 +271,6 @@ class AudiobooksView(Adw.Bin):
                 if error else '')
             if error:
                 return
-            if attach:
-                book.transcript = str(path.resolve())
-                book.title = transcript.title
-                self._heading.props.label = book.title
-                try:
-                    self._player.audiobooks.library.save()
-                except (OSError, ValueError) as error:
-                    self._toast(str(error))
-                if self._player.props.audiobook is book:
-                    self._player.emit('song-changed')
             self._set_transcript(transcript)
 
         self._run_job(work, done)
@@ -436,22 +338,6 @@ class AudiobooksView(Adw.Bin):
         self._player.play_audiobook(self._book, position)
         self._follow.props.active = True
 
-    def _toggle(self, *args):
-        if (self._player.props.audiobook is self._book
-                and self._player.props.state == Playback.PLAYING):
-            self._player.pause()
-        else:
-            self._player.play_audiobook(self._book)
-
-    def _skip(self, seconds):
-        position = self._book.position
-        if self._player.props.audiobook is self._book:
-            position = max(0., self._player.get_position())
-        target = max(0., position + seconds)
-        if self._book.duration > 0:
-            target = min(target, max(0., self._book.duration - .1))
-        self._play_at(target)
-
     def _manual_scroll(self, *args):
         self._follow.props.active = False
         return False
@@ -482,13 +368,9 @@ class AudiobooksView(Adw.Bin):
             return
         selected = self._player.props.audiobook is self._book
         playing = selected and self._player.props.state == Playback.PLAYING
-        self._play.props.icon_name = (
-            'media-playback-pause-symbolic' if playing
-            else 'media-playback-start-symbolic')
-        self._play.props.tooltip_text = _('Pause') if playing else _('Play')
         self._update_notice()
         self._update_position()
-        if playing and not self._timer:
+        if playing and self._transcript is not None and not self._timer:
             self._timer = GLib.timeout_add(200, self._tick)
         elif not playing:
             self._stop_timer()
@@ -507,20 +389,13 @@ class AudiobooksView(Adw.Bin):
         return GLib.SOURCE_CONTINUE
 
     def _update_position(self):
-        if self._book is None:
+        if self._book is None or self._transcript is None:
             return
         active = (self._player.props.audiobook is self._book
                   and self._player.props.state in (Playback.PLAYING,
                                                    Playback.PAUSED))
         position = (max(0., self._player.get_position()) if active
                     else self._book.position)
-        duration = (self._player.props.duration if active
-                    else self._book.duration)
-        self._position.props.label = ' / '.join(
-            format_time(value) for value in (position, duration)
-            if value >= 0)
-        if self._transcript is None:
-            return
         index = self._transcript.segment_at(position)
         if index != self._active:
             previous, self._active = self._active, index
@@ -571,27 +446,45 @@ class AudiobooksView(Adw.Bin):
         self._shelf_refresh()
         self._refresh()
 
-    def _remove_book(self, *args):
-        book = self._book
-        if book is None:
+    def _files_changed(self, changed_text):
+        self._shelf_refresh()
+        if self._book is None:
             return
-        if self._player.props.audiobook is book:
-            self._player.audiobooks.leave()
+        library = self._player.audiobooks.library
+        if self._book not in library.books:
+            if self._player.props.audiobook is self._book:
+                self._player.audiobooks.leave()
+                self._player.emit('song-changed')
+                self._player._queue_changed()
+            self._back()
+            return
+        self._heading.props.label = self._book.title
+        self._heading.props.tooltip_text = self._book.title
+        if (self._book.transcript in changed_text
+                or self._book.transcript != getattr(self, '_text_path', '')):
+            self.open_book(self._book, select=False)
+        if self._player.props.audiobook is self._book:
             self._player.emit('song-changed')
-            self._player._queue_changed()
-        try:
-            self._player.audiobooks.library.remove(book)
-        except OSError as error:
-            self._toast(str(error))
-        self._back()
 
     def _on_map(self, *args):
+        try:
+            controller = self._player.audiobooks
+        except (OSError, ValueError, RecursionError) as error:
+            self._toast(str(error))
+            return
         self._ensure_ui()
-        if self._book:
-            self.open_book(self._book)
+        if self._folder_library is None:
+            self._folder_library = FolderLibrary(
+                controller.folder, controller.library,
+                self._files_changed, self._toast)
+            self._folder_library.start()
+        if self._book and self._player.props.audiobook is self._book:
+            self.open_book(self._book, select=False)
         else:
-            self._shelf_refresh()
-            self._refresh()
+            self._back()
 
     def _on_unmap(self, *args):
+        if self._folder_library:
+            self._folder_library.close()
+            self._folder_library = None
         self._release_text()

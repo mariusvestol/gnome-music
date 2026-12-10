@@ -166,7 +166,10 @@ class AudiobookPlaybackTests(unittest.TestCase):
         self.state = tempfile.TemporaryDirectory()
         self.addCleanup(self.state.cleanup)
         self.catalog = Path(self.state.name) / 'catalog.json'
-        self.player._audiobooks = AudiobookPlayer(self.player, self.catalog)
+        self.folder = Path(self.state.name) / 'books'
+        self.folder.mkdir()
+        (self.folder / 'book.mp3').symlink_to(self.mp3)
+        self.player._audiobooks = AudiobookPlayer(self.player, self.catalog, self.folder)
         self.book, _ = prepare_import(self.mp3)
         self.player.audiobooks.library.add(self.book)
         self.app.props.player = self.player
@@ -203,7 +206,7 @@ class AudiobookPlaybackTests(unittest.TestCase):
         self.assertGreaterEqual(saved.position, 4.9)
         self.player.close()
         # A new controller reads the on-disk checkpoint, not the old object.
-        self.player._audiobooks = AudiobookPlayer(self.player, self.catalog)
+        self.player._audiobooks = AudiobookPlayer(self.player, self.catalog, self.folder)
         restored = self.player.audiobooks.library.books[0]
         self.player.play_audiobook(restored)
         self.assertTrue(fixture.spin(3, lambda:
@@ -291,7 +294,10 @@ class AudiobookPlaybackTests(unittest.TestCase):
     def test_eos_ignores_music_repeat_and_never_starts_queue(self):
         self.player.props.repeat_mode = RepeatMode.ALL
         self.app.props.settings.set_double('crossfade-seconds', 4.)
-        self.start_book(11.6)
+        # Observe startup before the short ending; under load, EOS can arrive
+        # before a test polling for PLAYING after a near-end resume sees it.
+        self.start_book()
+        self.player.set_position(11.6)
         self.assertTrue(fixture.spin(3, lambda:
             self.player.props.state == Playback.STOPPED))
         self.assertTrue(self.book.finished)
@@ -331,7 +337,7 @@ class AudiobookPlaybackTests(unittest.TestCase):
             self.assertIn('Unable to save', self.player.props.audiobook_status)
 
     def test_rapid_text_load_cancel_and_replacement_release_old_book(self):
-        path = Path(self.state.name) / 'text.json'
+        path = self.folder / 'text.json'
         path.write_text(json.dumps(document('', 3000)))
         self.book.transcript = str(path)
         view = AudiobooksView(self.app)
@@ -346,11 +352,11 @@ class AudiobookPlaybackTests(unittest.TestCase):
             fixture.spin(.2)
             self.assertIsNone(view._transcript)
             self.assertIsNone(view._book)
-            self.assertTrue(view._add.props.sensitive)
+            self.assertIsNone(view._job)
             view.open_book(self.book)
             self.assertTrue(fixture.spin(3, lambda: view._transcript is not None))
             previous = weakref.ref(view._transcript)
-            view._load_text(path, attach=True)
+            view._load_text(path)
             self.assertTrue(fixture.spin(3, lambda: view._job is None))
             gc.collect()
             self.assertTrue(previous() is None)
@@ -382,8 +388,47 @@ class AudiobookPlaybackTests(unittest.TestCase):
         self.assertTrue(toolbar._repeat_menu_button.props.visible)
         self.assertEqual(toolbar._title_label.props.label, 'Song 0')
 
+    def test_folder_book_uses_toolbar_and_live_text_keeps_playing(self):
+        toolbar = PlayerToolbar()
+        toolbar.props.player = self.player
+        toolbar.setup_song_controls(self.app)
+        view = AudiobooksView(self.app)
+        host = Gtk.Window(child=view, default_width=900, default_height=650)
+        try:
+            host.present()
+            self.assertTrue(fixture.spin(3, lambda:
+                view._folder_library and view._folder_library._job is None))
+            view.open_book(self.book)
+            self.assertTrue(fixture.spin(3, lambda:
+                self.player.props.state == Playback.PAUSED
+                and self.player.props.duration > 0))
+            self.assertEqual(view._timer, 0)
+            self.assertEqual(toolbar._title_label.props.label, self.book.title)
+            toolbar._play_button.emit('clicked')
+            self.assertTrue(fixture.spin(2, lambda:
+                self.player.props.state == Playback.PLAYING))
+            path = self.folder / 'book.json'
+            path.write_text(json.dumps(document()))
+            self.assertTrue(fixture.spin(4, lambda: view._transcript is not None))
+            self.assertEqual(self.player.props.state, Playback.PLAYING)
+            self.assertEqual(self.book.title, 'A Book · Éléonore')
+            path.unlink()
+            self.assertTrue(fixture.spin(4, lambda: view._transcript is None))
+            self.assertEqual(self.player.props.state, Playback.PLAYING)
+            toolbar._play_button.emit('clicked')
+            self.assertTrue(fixture.spin(2, lambda:
+                self.player.props.state == Playback.PAUSED))
+            self.assertGreater(self.book.position, 0)
+            watcher = view._folder_library
+            host.set_visible(False)
+            self.assertFalse(watcher._monitors)
+            self.assertIsNone(watcher._job)
+            self.assertEqual(watcher._timer, 0)
+        finally:
+            host.destroy()
+
     def test_reader_sync_chapters_bounded_rows_and_unmap_cleanup(self):
-        path = Path(self.state.name) / 'text.json'
+        path = self.folder / 'text.json'
         data = document('', 9840)
         path.write_text(json.dumps(data))
         self.book.transcript = str(path)
@@ -432,7 +477,7 @@ class AudiobookPlaybackTests(unittest.TestCase):
         data = document('', 9840)
         for index, segment in enumerate(data['segments']):
             segment['text'] *= 1 + index % 5
-        path = Path(self.state.name) / 'wrapped.json'
+        path = self.folder / 'wrapped.json'
         path.write_text(json.dumps(data))
         self.book.transcript = str(path)
         view = AudiobooksView(self.app)
@@ -442,6 +487,7 @@ class AudiobookPlaybackTests(unittest.TestCase):
             view.open_book(self.book)
             self.assertTrue(fixture.spin(3, lambda: view._transcript is not None))
             scroll = view._reader_scroll
+            self.player.audiobooks.leave()
             for index in (4000, 9000, 20):
                 self.book.position = data['segments'][index]['start']
                 view._update_position()
@@ -504,7 +550,7 @@ class AudiobookPlaybackTests(unittest.TestCase):
             host.destroy()
 
     def test_invalid_json_does_not_interrupt_audio_and_can_be_replaced(self):
-        path = Path(self.state.name) / 'broken.json'
+        path = self.folder / 'broken.json'
         path.write_text('{bad')
         self.book.transcript = str(path)
         view = AudiobooksView(self.app)
@@ -518,12 +564,12 @@ class AudiobookPlaybackTests(unittest.TestCase):
             self.assertEqual(self.player.props.state, Playback.PLAYING)
             self.assertIn('still listen', view._notice.props.label)
             path.write_text(json.dumps(document('')))
-            view._load_text(path, attach=True)
+            view._load_text(path)
             self.assertTrue(fixture.spin(2, lambda: view._transcript is not None))
             self.assertEqual(self.player.props.state, Playback.PLAYING)
             self.assertGreaterEqual(self.player.get_position(), 2)
-            self.assertEqual(BookLibrary(self.catalog).books[0].title,
-                             'A Book · Éléonore')
+            self.assertTrue(fixture.spin(3, lambda:
+                BookLibrary(self.catalog).books[0].title == 'A Book · Éléonore'))
         finally:
             host.destroy()
 

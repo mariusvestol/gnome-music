@@ -141,6 +141,7 @@ class Book:
     position: float = 0.
     duration: float = 0.
     finished: bool = False
+    audio_id: str = ''
 
     @property
     def uri(self) -> str:
@@ -209,6 +210,8 @@ class BookLibrary:
                     continue
                 if not isinstance(book.transcript, str):
                     continue
+                if not isinstance(book.audio_id, str):
+                    continue
                 timestamp(book.position)
                 timestamp(book.duration)
                 if not isinstance(book.finished, bool):
@@ -233,6 +236,26 @@ class BookLibrary:
         """Forget a catalog entry; never delete the listener's files."""
         self.books.remove(book)
         self.save()
+
+    def reconcile(self, discovered: list[Book]) -> None:
+        """Follow the folder, preserving live books and listening history."""
+        before = [asdict(book) for book in self.books]
+        by_path = {book.audio: book for book in self.books}
+        by_id = {book.audio_id: book for book in self.books if book.audio_id}
+        books = []
+        for found in discovered:
+            book = by_path.get(found.audio) or by_id.get(found.audio_id)
+            if book is None:
+                book = found
+            else:
+                book.audio = found.audio
+                book.audio_id = found.audio_id
+                book.title = found.title
+                book.transcript = found.transcript
+            books.append(book)
+        self.books = books
+        if before != [asdict(book) for book in books]:
+            self.save()
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

@@ -25,9 +25,11 @@ def report(*error):
 sys.excepthook = report
 temp = tempfile.TemporaryDirectory()
 root = Path(temp.name)
-audio = root / 'book.mp3'
+folder = root / 'books'
+folder.mkdir()
+audio = folder / 'book.mp3'
 audio.symlink_to(Path(sys.argv[1]))
-sidecar = root / 'text.json'
+sidecar = folder / 'text.json'
 sidecar.write_text(json.dumps({
     'title': 'Lifecycle Book', 'audioFile': 'book.mp3',
     'segments': [{'start': 0, 'text': 'A chapter to listen to.'},
@@ -38,7 +40,7 @@ with patch.object(TrackerWrapper, '_setup_host_miner_fs'), \
 app.props.settings.set_boolean('window-maximized', False)
 app.props.settings.set_value('window-size', GLib.Variant('ai', [900, 650]))
 player = app.props.player
-player._audiobooks = AudiobookPlayer(player, root / 'catalog.json')
+player._audiobooks = AudiobookPlayer(player, root / 'catalog.json', folder)
 for deck in player._gst_player._decks:
     sink = Gst.ElementFactory.make('fakesink')
     sink.props.sync = True
@@ -53,10 +55,11 @@ def check():
         window._status_navpage.emit('audiobooks-requested')
         view = window.views[View.AUDIOBOOK]
         assert window._stack.props.visible_child_name == 'audiobooks'
-        view.import_file(sidecar)
+        assert fixture.spin(4, lambda: len(player.audiobooks.library.books) == 1)
+        view.open_book(player.audiobooks.library.books[0])
         assert fixture.spin(4, lambda: view._transcript is not None)
         assert view._book.title == 'Lifecycle Book'
-        view._toggle()
+        player.play_pause()
         assert fixture.spin(3, lambda: player.props.state == Playback.PLAYING)
         player.set_position(3)
         assert fixture.spin(3, lambda: player.get_position() >= 2.9)

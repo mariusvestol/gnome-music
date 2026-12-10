@@ -12,15 +12,21 @@ from gnomemusic.gstplayer import Playback
 
 
 class AudiobookPlayer:
-    def __init__(self, player, catalog=None):
+    def __init__(self, player, catalog=None, folder=None):
         self.player = player
+        self.folder = Path(folder) if folder else Path.home() / 'Audiobooks'
         path = catalog or (Path(GLib.get_user_data_dir())
                            / 'gnome-music-mod' / 'audiobooks.json')
         self.library = BookLibrary(path)
         self._last_save = 0.
         self._resume_pending = False
 
-    def play(self, book, position=None):
+    def select(self, book):
+        """Prepare a different book for the toolbar without autoplay."""
+        if self.player.props.audiobook is not book:
+            self.play(book, paused=True)
+
+    def play(self, book, position=None, *, paused=False):
         player = self.player
         if (player.props.audiobook is book
                 and player.props.state in (Playback.PLAYING, Playback.PAUSED)):
@@ -52,7 +58,8 @@ class AudiobookPlayer:
         player._gst_player.props.state = Playback.LOADING
         player._gst_player.props.url = book.uri
         player._gst_player.seek_when_ready(target)
-        player._gst_player.props.state = Playback.PLAYING
+        player._gst_player.props.state = (
+            Playback.PAUSED if paused else Playback.PLAYING)
 
     def save_progress(self, force=False):
         player = self.player
