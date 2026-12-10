@@ -293,6 +293,8 @@ class MPRIS(DBusInterface):
         self._player.connect('queue-changed', self._on_queue_changed)
         self._player.connect('notify::volume', self._on_volume_changed)
         self._player.connect('notify::muted', self._on_volume_changed)
+        self._player.connect(
+            'notify::radio-metadata', self._on_radio_metadata_changed)
 
         self._coremodel = app.props.coremodel
         self._player_model = self._coremodel.props.playlist_sort
@@ -343,11 +345,16 @@ class MPRIS(DBusInterface):
     def _get_metadata(self, coresong=None, index=None):
         if coresong is None and self._player.props.radio_mode:
             station = self._player.props.radio_station
-            return {
+            track = self._player.props.radio_metadata
+            metadata = {
                 'mpris:trackid': GLib.Variant('o', self._get_song_dbus_path()),
-                'xesam:title': GLib.Variant('s', station.name),
+                'xesam:title': GLib.Variant(
+                    's', track.title if track else station.name),
                 'xesam:url': GLib.Variant('s', station.url),
             }
+            if track and track.artist:
+                metadata['xesam:artist'] = GLib.Variant('as', [track.artist])
+            return metadata
         song_dbus_path = self._get_song_dbus_path(coresong, index)
         if coresong is None and not self._player.props.current_song:
             return {
@@ -895,6 +902,12 @@ class MPRIS(DBusInterface):
 
     def _get_volume(self):
         return 0. if self._player.props.muted else self._player.props.volume
+
+    def _on_radio_metadata_changed(self, *args):
+        if self._player.props.radio_mode:
+            self._properties_changed(
+                MPRIS.MEDIA_PLAYER2_PLAYER_IFACE,
+                {'Metadata': GLib.Variant('a{sv}', self._get_metadata())}, [])
 
     def _on_volume_changed(self, *args):
         self._properties_changed(

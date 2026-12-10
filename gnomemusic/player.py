@@ -369,6 +369,7 @@ class Player(GObject.GObject):
     muted = GObject.Property(type=bool, default=False)
     radio_station = GObject.Property(type=object)
     radio_status = GObject.Property(type=str, default='')
+    radio_metadata = GObject.Property(type=object)
 
     def __init__(self, application):
         """Initialize the player
@@ -417,6 +418,7 @@ class Player(GObject.GObject):
         self._gst_player.connect("error", self._on_error)
         self._gst_player.connect('seek-finished', self._on_seek_finished)
         self._gst_player.connect("stream-start", self._on_stream_start)
+        self._gst_player.connect('radio-metadata', self._on_radio_metadata)
         self._gst_player.bind_property(
             'duration', self, 'duration', GObject.BindingFlags.SYNC_CREATE)
         self._gst_player.bind_property(
@@ -435,12 +437,20 @@ class Player(GObject.GObject):
 
     def _on_radio_state(self, *args):
         if self.props.radio_mode:
+            if self.props.state == Playback.STOPPED:
+                self._on_radio_metadata(self._gst_player, None)
             self.props.radio_status = {
                 Playback.PLAYING: _('Live'),
                 Playback.LOADING: _('Connecting…'),
                 Playback.PAUSED: _('Connecting…'),
                 Playback.STOPPED: _('Stopped'),
             }[self.props.state]
+
+    def _on_radio_metadata(self, transport, metadata):
+        if (self.props.radio_mode
+                and (metadata is None or self.props.state != Playback.STOPPED)
+                and self.props.radio_metadata != metadata):
+            self.props.radio_metadata = metadata
 
     def play_radio(self, station):
         if (self.props.radio_station == station
@@ -646,7 +656,7 @@ class Player(GObject.GObject):
         self.stop()
         if self.props.radio_mode:
             self.props.radio_status = _(
-                'Unable to connect. Press Play to try again.')
+                'Unable to connect. Check your connection and try again.')
             return
         self._gapless_set = False
 

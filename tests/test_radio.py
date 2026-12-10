@@ -4,6 +4,7 @@ The test server is a fixture only; Music streams directly through GStreamer.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import threading
@@ -17,7 +18,7 @@ from gi.repository import GLib, Gst, Gtk
 from gnomemusic.gstplayer import Playback
 from gnomemusic.mpris import MPRIS
 from gnomemusic.player import RepeatMode
-from gnomemusic.radio import RadioStation
+from gnomemusic.radio import RadioMetadata, RadioStation
 from gnomemusic.views.radioview import RadioView
 from gnomemusic.widgets.playertoolbar import PlayerToolbar
 from gnomemusic.widgets.queuepanel import QueuePanel
@@ -30,6 +31,7 @@ class StreamHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         server = self.server
         server.requests.append(self.path)
+        server.headers_received.append({k.lower(): v for k, v in self.headers.items()})
         server.active += 1
         try:
             if self.path == '/error':
@@ -40,6 +42,8 @@ class StreamHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header('Content-Type', 'audio/mpeg')
             self.send_header('Connection', 'close')
+            if self.path == '/icy':
+                self.send_header('icy-metaint', '4096')
             self.end_headers()
             if self.path == '/finite':
                 self.wfile.write(server.audio[:16000])
@@ -48,9 +52,17 @@ class StreamHandler(BaseHTTPRequestHandler):
             data = server.audio
             offset = 0
             while not server.finished.is_set():
-                size = 65536 if offset == 0 else 2048
-                chunk = data[offset % len(data):][:size]
+                if server.drop.is_set():
+                    return
+                icy = self.path == '/icy'
+                size = 4096 if icy else (65536 if offset == 0 else 2048)
+                chunk = (data + data)[offset % len(data):][:size]
                 self.wfile.write(chunk)
+                if icy:
+                    metadata = server.metadata
+                    blocks = (len(metadata) + 15) // 16
+                    self.wfile.write(bytes([blocks]))
+                    self.wfile.write(metadata.ljust(blocks * 16, b'\0'))
                 self.wfile.flush()
                 offset += len(chunk)
                 server.bytes_sent += len(chunk)
@@ -87,6 +99,9 @@ class RadioTests(unittest.TestCase):
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), StreamHandler)
         self.server.audio = self.audio
         self.server.requests = []
+        self.server.headers_received = []
+        self.server.metadata = b"StreamTitle='';"
+        self.server.drop = threading.Event()
         self.server.active = 0
         self.server.bytes_sent = 0
         self.server.finished = threading.Event()
@@ -253,6 +268,124 @@ class RadioTests(unittest.TestCase):
         self.server.release.set()
         self.assert_disconnected()
         self.assertEqual(self.player.props.state, Playback.STOPPED)
+
+    def test_stream_metadata_updates_ui_without_replacing_local_queue(self):
+        self.station = RadioStation('test', 'Test Radio',
+                                    self.station.url.replace('/live', '/icy'))
+        self.server.metadata = "StreamTitle='Élodie - À la maison';".encode()
+        toolbar = PlayerToolbar()
+        toolbar.props.player = self.player
+        toolbar.setup_song_controls(self.app)
+        with patch('gnomemusic.views.radioview.NRJ_FRANCE', self.station):
+            view = RadioView(self.app)
+            mpris = MPRIS.__new__(MPRIS)
+            mpris._player = self.player
+            mpris._properties_changed = Mock()
+            self.player.connect('notify::radio-metadata', mpris._on_radio_metadata_changed)
+            self.start_music()
+            queue = self.player.queue_songs()
+            self.start_radio()
+            expected = RadioMetadata('Élodie - À la maison')
+            self.assertTrue(fixture.spin(3, lambda: self.player.props.radio_metadata == expected))
+            self.assertEqual(toolbar._title_label.props.label, expected.title)
+            self.assertEqual(toolbar._artist_label.props.label, 'Test Radio · Live')
+            self.assertIn(expected.title, view._station_row.props.subtitle)
+            self.assertEqual(mpris._get_metadata()['xesam:title'].unpack(), expected.title)
+            calls = mpris._properties_changed.call_count
+            fixture.spin(.5)
+            self.assertEqual(mpris._properties_changed.call_count, calls)
+            self.server.metadata = b"StreamTitle='<b>Next & Song</b>';"
+            # Metadata travels through the same buffered audio pipeline.
+            self.assertTrue(fixture.spin(8, lambda: self.player.props.radio_metadata == RadioMetadata('<b>Next & Song</b>')))
+            self.assertFalse(view._station_row.props.use_markup)
+            self.assertFalse(toolbar._title_label.props.use_markup)
+            self.assertIn('<b>Next & Song</b>', view._station_row.props.subtitle)
+            # Source-side blank titles must remove stale information.
+            self.server.metadata = b"StreamTitle='';"
+            self.assertTrue(fixture.spin(8, lambda: self.player.props.radio_metadata is None))
+            self.assertEqual(toolbar._title_label.props.label, self.station.name)
+            self.server.metadata = b"StreamTitle='Another song';"
+            self.assertTrue(fixture.spin(8, lambda: self.player.props.radio_metadata is not None))
+            self.server.metadata = b"StreamTitle='5624 - 5624';"
+            self.assertTrue(fixture.spin(8, lambda: self.player.props.radio_metadata is None))
+            self.assertEqual(self.player.queue_songs(), queue)
+            self.assertEqual(self.server.requests, ['/icy'])
+            self.assertEqual(self.server.headers_received[0].get('icy-metadata'), '1')
+            self.assertEqual(self.player._gst_player._timer, 0)
+            self.assertIsNone(toolbar._progress_scale._timeout)
+            self.assertTrue(all(deck._clock_id == 0 for deck in self.player._gst_player._decks))
+
+    def test_metadata_is_cleared_on_disconnect_and_local_playback_resumes(self):
+        self.start_music()
+        queue = self.player.queue_songs()
+        self.station = RadioStation('test', 'Test Radio',
+                                    self.station.url.replace('/live', '/icy'))
+        self.server.metadata = b"StreamTitle='Before disconnect';"
+        self.start_radio()
+        self.assertTrue(fixture.spin(3, lambda: self.player.props.radio_metadata is not None))
+        self.server.drop.set()
+        self.assertTrue(fixture.spin(8, lambda: self.player.props.state == Playback.STOPPED))
+        self.assertIsNone(self.player.props.radio_metadata)
+        self.assert_disconnected()
+        self.assertEqual(self.server.requests, ['/icy'])
+        self.assertEqual(self.player.queue_songs(), queue)
+        self.player.resume_music()
+        self.assertTrue(fixture.spin(2, lambda: self.player.props.state == Playback.PLAYING))
+        self.assertFalse(self.player.props.radio_mode)
+        self.assertIsNone(self.player._gst_player._active._radio_tag_handler)
+        self.assertIsNone(self.player.props.radio_metadata)
+
+    def test_offline_connection_failure_preserves_local_music(self):
+        self.start_music()
+        queue = self.player.queue_songs()
+        # A reserved, non-listening port simulates an unreachable station,
+        # without changing the user's network connection.
+        with socket.socket() as offline:
+            offline.bind(('127.0.0.1', 0))
+            station = RadioStation('offline', 'Offline radio',
+                                   f'http://127.0.0.1:{offline.getsockname()[1]}/live')
+            self.player.play_radio(station)
+            self.assertTrue(fixture.spin(3, lambda: self.player.props.state == Playback.STOPPED))
+            self.assertIn('Unable to connect', self.player.props.radio_status)
+            self.assertIsNone(self.player.props.radio_metadata)
+            self.assertEqual(self.player.queue_songs(), queue)
+            self.assertTrue(all(song.props.validation == fixture.CoreSong.Validation.SUCCEEDED for song in queue))
+            self.player.resume_music()
+            self.assertTrue(fixture.spin(2, lambda: self.player.props.state == Playback.PLAYING))
+            self.assertIs(self.player.props.current_song, queue[0])
+            self.assertEqual(self.server.requests, [])
+            result = subprocess.run([
+                sys.executable, str(Path(__file__).with_name('check_radio_lifecycle.py')),
+                station.url, 'offline'], capture_output=True, text=True, timeout=25)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('Radio application shutdown passed', result.stdout)
+
+    def test_late_tags_are_ignored_after_stop_and_during_local_playback(self):
+        self.start_radio()
+        active = self.player._gst_player._active
+        tags = Gst.TagList.new_empty()
+        tags.add_value(Gst.TagMergeMode.REPLACE, Gst.TAG_TITLE, 'Song\nTitle')
+        tags.add_value(Gst.TagMergeMode.REPLACE, Gst.TAG_ARTIST, 'Artist')
+        message = Gst.Message.new_tag(active._player, tags)
+        active._on_radio_tag(active._bus, message)
+        self.assertEqual(self.player.props.radio_metadata, RadioMetadata('Song Title', 'Artist'))
+        unrelated = Gst.TagList.new_empty()
+        unrelated.add_value(Gst.TagMergeMode.REPLACE, Gst.TAG_ORGANIZATION, 'Station')
+        active._on_radio_tag(active._bus, Gst.Message.new_tag(active._player, unrelated))
+        self.assertEqual(self.player.props.radio_metadata, RadioMetadata('Song Title', 'Artist'))
+        oversized = Gst.TagList.new_empty()
+        oversized.add_value(Gst.TagMergeMode.REPLACE, Gst.TAG_TITLE, 'Long title ' * 400)
+        active._on_radio_tag(active._bus, Gst.Message.new_tag(active._player, oversized))
+        self.assertLessEqual(len(self.player.props.radio_metadata.title), 512)
+        self.player.stop()
+        self.assertIsNone(self.player.props.radio_metadata)
+        active._on_radio_tag(active._bus, message)
+        self.assertIsNone(self.player.props.radio_metadata)
+        self.player.play_queue_position(0)
+        self.assertTrue(fixture.spin(2, lambda: self.player.props.state == Playback.PLAYING))
+        active._on_radio_tag(active._bus, message)
+        self.assertIsNone(self.player.props.radio_metadata)
+        self.assertEqual(self.player.props.current_song.props.title, 'Song 0')
 
     def test_media_pause_disconnects_play_reconnects_and_close_stops(self):
         self.start_radio()

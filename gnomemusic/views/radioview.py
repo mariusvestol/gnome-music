@@ -26,7 +26,8 @@ class RadioView(Adw.Bin):
                                  css_classes=['dim-label']))
         body.append(heading)
         group = Adw.PreferencesGroup()
-        self._station_row = Adw.ActionRow(title=NRJ_FRANCE.name)
+        self._station_row = Adw.ActionRow(
+            title=NRJ_FRANCE.name, use_markup=False, subtitle_lines=2)
         self._station_row.add_prefix(Gtk.Image(
             icon_name='music-radio-symbolic', pixel_size=32,
             margin_start=8, margin_end=8))
@@ -46,7 +47,8 @@ class RadioView(Adw.Bin):
             hscrollbar_policy=Gtk.PolicyType.NEVER,
             child=Adw.Clamp(maximum_size=800, child=body))
         for signal in ('notify::radio-status', 'notify::radio-station',
-                       'notify::state', 'queue-changed'):
+                       'notify::state', 'notify::radio-metadata',
+                       'queue-changed'):
             self._player.connect(signal, self._refresh)
         self._refresh()
 
@@ -61,9 +63,12 @@ class RadioView(Adw.Bin):
         selected = self._player.props.radio_station == NRJ_FRANCE
         active = selected and self._player.props.state != Playback.STOPPED
         self._play_button.props.label = _('Stop') if active else _('Play')
-        self._station_row.props.subtitle = (
-            self._player.props.radio_status if selected
-            else _('France · Live radio'))
+        subtitle = (self._player.props.radio_status if selected
+                    else _('France · Live radio'))
+        metadata = self._player.props.radio_metadata
+        if selected and metadata:
+            subtitle += ' · ' + metadata.display
+        self._station_row.props.subtitle = subtitle
         self._resume_button.props.visible = (
             self._player.props.radio_mode
             and self._player.props.queue_song is not None)

@@ -13,7 +13,8 @@ class CrossfadePlayer(GObject.GObject):
         'error': (GObject.SignalFlags.RUN_FIRST, None, ()),
         'seek-finished': (GObject.SignalFlags.RUN_FIRST, None, ()),
         'stream-start': (GObject.SignalFlags.RUN_FIRST, None, ()),
-        'transition-cancelled': (GObject.SignalFlags.RUN_FIRST, None, ())
+        'transition-cancelled': (GObject.SignalFlags.RUN_FIRST, None, ()),
+        'radio-metadata': (GObject.SignalFlags.RUN_FIRST, None, (object,))
     }
 
     def __init__(self, application):
@@ -35,7 +36,7 @@ class CrossfadePlayer(GObject.GObject):
         self._radio = False
         for deck in self._decks:
             for signal in ('about-to-finish', 'clock-tick', 'eos', 'error',
-                           'seek-finished', 'stream-start'):
+                           'seek-finished', 'stream-start', 'radio-metadata'):
                 deck.connect(signal, self._dispatch, signal)
             deck.connect('notify::state', self._notify_state)
             deck.connect('notify::duration', self._notify_duration)

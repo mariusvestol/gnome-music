@@ -130,6 +130,8 @@ class PlayerToolbar(Gtk.ActionBar):
         self._player.connect('notify::state', self._sync_playing)
         self._player.connect('notify::radio-status', self._update_radio_status)
         self._player.connect(
+            'notify::radio-metadata', self._update_radio_status)
+        self._player.connect(
             'queue-changed', lambda *args: self._sync_prev_next())
 
         repeat_mode = self._player.props.repeat_mode
@@ -251,8 +253,16 @@ class PlayerToolbar(Gtk.ActionBar):
 
     def _update_radio_status(self, *args):
         if self._player.props.radio_mode:
-            self._artist_label.props.label = self._player.props.radio_status
-            self._tooltip.props.subtitle = self._player.props.radio_status
+            metadata = self._player.props.radio_metadata
+            station = self._player.props.radio_station.name
+            title = metadata.title if metadata else station
+            subtitle = ' · '.join(filter(None, (
+                metadata.artist if metadata else '',
+                station if metadata else '', self._player.props.radio_status)))
+            self._title_label.props.label = title
+            self._artist_label.props.label = subtitle
+            self._tooltip.props.title = title
+            self._tooltip.props.subtitle = subtitle
 
     @Gtk.Template.Callback()
     def _on_tooltip_query(self, widget, x, y, kb, tooltip, data=None):

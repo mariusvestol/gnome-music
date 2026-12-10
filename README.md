@@ -37,6 +37,12 @@ the existing GTK/libadwaita interface and adds:
   to 256 KiB / four seconds, and no disk cache, external player, server,
   background service, metadata polling or automatic reconnect loop.
   There is no radio connection before Play, after Stop, or after quitting.
+  Song information is read from the same stream when the station supplies
+  it, and appears in the radio view, player bar and desktop media controls.
+  Missing information and NRJ's numeric placeholders fall back to the
+  station name. There are no separate metadata requests or artwork downloads.
+  Network errors stop the radio without changing the local queue; local
+  playback works offline and Resume Music remains available.
   Decoding, TLS and audio output still need some CPU and memory while live;
   the buffer limit is not a cap on the application's total memory.
 - **Up Next**: show the queue with the list button or Ctrl+J; drag upcoming

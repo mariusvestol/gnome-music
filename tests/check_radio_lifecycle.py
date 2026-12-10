@@ -44,7 +44,13 @@ def check():
         assert fixture.spin(2, lambda: window._compact_navigation.props.visible)
         assert not window._switcher_bar.props.visible
         window.views[View.RADIO]._play_button.emit('clicked')
-        assert fixture.spin(6, lambda: player.props.state == Playback.PLAYING)
+        offline = sys.argv[-1] == 'offline'
+        if offline:
+            assert fixture.spin(6, lambda: player.props.state == Playback.STOPPED)
+            assert 'Unable to connect' in player.props.radio_status
+            assert player.props.radio_metadata is None
+        else:
+            assert fixture.spin(6, lambda: player.props.state == Playback.PLAYING)
         assert not window.views[View.RADIO]._resume_button.props.visible
         volume = window._player_toolbar._volume_control
         volume._menu.popup()
