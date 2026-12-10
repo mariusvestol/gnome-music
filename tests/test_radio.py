@@ -20,6 +20,8 @@ from gnomemusic.mpris import MPRIS
 from gnomemusic.player import RepeatMode
 from gnomemusic.radio import RadioStation
 from gnomemusic.radiometadata import RadioMetadata
+from gnomemusic import nrjmetadata as nrj
+from test_nrjmetadata import metadata_server, payload
 from gnomemusic.views.radioview import RadioView
 from gnomemusic.widgets.playertoolbar import PlayerToolbar
 from gnomemusic.widgets.queuepanel import QueuePanel
@@ -337,6 +339,94 @@ class RadioTests(unittest.TestCase):
         self.assertFalse(self.player.props.radio_mode)
         self.assertIsNone(self.player._gst_player._active._radio_metadata_reader)
         self.assertIsNone(self.player.props.radio_metadata)
+
+    def test_nrj_api_failure_keeps_audio_queue_and_volume_playing(self):
+        self.station = RadioStation('nrj_france', 'NRJ France',
+                                    self.station.url.replace('/live', '/icy'))
+        self.server.metadata = b"StreamTitle='5645 - 5645';"
+        toolbar = PlayerToolbar()
+        toolbar.props.player = self.player
+        toolbar.setup_song_controls(self.app)
+        with metadata_server() as api, \
+                patch('gnomemusic.radiometadata.NRJ_FRANCE', self.station), \
+                patch.object(nrj, 'ENDPOINT', api.url), \
+                patch.object(nrj, 'SETTLE_MS', 10), \
+                patch.object(nrj, 'MIN_INTERVAL', .1), \
+                patch.object(nrj, 'DEADLINE_MS', 120):
+            self.start_music()
+            queue = self.player.queue_songs()
+            self.player.set_volume(.25)
+            self.start_radio()
+            expected = RadioMetadata("D'or et d'étain", 'VIANNEY')
+            self.assertTrue(fixture.spin(3, lambda: self.player.props.radio_metadata == expected))
+            self.assertEqual(toolbar._title_label.props.label, expected.title)
+            self.assertIn('VIANNEY', toolbar._artist_label.props.label)
+            reader = self.player._gst_player._active._radio_metadata_reader
+            provider = reader._lookup
+            # Simulate the next genuine stream ID, with a stalled API.
+            api.slow_body = True
+            api.data = payload(track='123-456', title='Next song')
+            self.server.metadata = b"StreamTitle='123 - 456';"
+            self.assertTrue(fixture.spin(8, lambda: provider._failed))
+            self.assertIsNone(self.player.props.radio_metadata)
+            self.assertEqual(toolbar._title_label.props.label, 'NRJ France')
+            self.assertEqual(self.player.props.state, Playback.PLAYING)
+            self.assertEqual(self.player.props.radio_status, 'Live')
+            self.assertEqual(self.player.queue_songs(), queue)
+            self.assertAlmostEqual(self.player._gst_player._active._player.props.volume, .25)
+            sent = self.server.bytes_sent
+            fixture.spin(.3)
+            self.assertGreater(self.server.bytes_sent, sent)
+            self.assertEqual(self.server.requests, ['/icy'])
+            self.assertEqual(len(api.requests), 2)
+            self.server.metadata = b"StreamTitle='987 - 987';"
+            self.assertTrue(fixture.spin(8, lambda: reader._last_raw[0] == '987 - 987'))
+            self.assertEqual(len(api.requests), 2)
+            self.assertIsNone(provider._session)
+            self.assertEqual((provider._timer, provider._deadline, provider._expiry), (0, 0, 0))
+            api.release.set()
+            api.slow_body = False
+            api.data = payload(track='987-987', title='Recovered')
+            self.player.stop()
+            self.assert_disconnected()
+            self.assertTrue(provider._closed)
+            self.start_radio()
+            self.assertTrue(fixture.spin(3, lambda: self.player.props.radio_metadata == RadioMetadata('Recovered', 'VIANNEY')))
+            self.assertEqual(len(api.requests), 3)
+            self.player.resume_music()
+            self.assertTrue(fixture.spin(2, lambda: self.player.props.state == Playback.PLAYING))
+            self.assertFalse(self.player.props.radio_mode)
+            self.assertIsNone(self.player.props.radio_metadata)
+            self.assertEqual(self.player.queue_songs(), queue)
+
+    def test_nrj_info_disabled_and_pending_request_cancelled_on_stop(self):
+        self.station = RadioStation('nrj_france', 'NRJ France',
+                                    self.station.url.replace('/live', '/icy'))
+        self.server.metadata = b"StreamTitle='5645 - 5645';"
+        with metadata_server() as api, \
+                patch('gnomemusic.radiometadata.NRJ_FRANCE', self.station), \
+                patch.object(nrj, 'ENDPOINT', api.url), \
+                patch.object(nrj, 'SETTLE_MS', 10):
+            with patch('gnomemusic.radiometadata.ENABLED', False):
+                self.start_radio()
+                fixture.spin(.1)
+                self.assertEqual(api.requests, [])
+                self.assertIsNone(self.player._gst_player._active._radio_metadata_reader)
+                self.player.stop()
+                self.assert_disconnected()
+            api.slow_body = True
+            self.start_radio()
+            self.assertTrue(fixture.spin(3, lambda: api.active > 0))
+            provider = self.player._gst_player._active._radio_metadata_reader._lookup
+            self.player.stop()
+            self.assert_disconnected()
+            api.release.set()
+            fixture.spin(.2)
+            self.assertIsNone(self.player.props.radio_metadata)
+            self.assertTrue(provider._closed)
+            self.assertIsNone(provider._session)
+            self.assertEqual((provider._timer, provider._deadline, provider._expiry), (0, 0, 0))
+            self.assertEqual(len(api.requests), 1)
 
     def test_offline_connection_failure_preserves_local_music(self):
         self.start_music()

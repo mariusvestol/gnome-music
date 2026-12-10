@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later WITH GStreamer-exception-2008
-"""Optional broadcast text; no connections, timers or playback ownership.
+"""Optional broadcast text; never owns or changes audio playback.
 
 Set ENABLED to False to disable this feature independently of radio audio.
 Only attach() and the returned reader's close() are used by the transport.
@@ -9,6 +9,8 @@ from dataclasses import dataclass
 import re
 
 from gi.repository import Gst
+
+from gnomemusic.radio import NRJ_FRANCE
 
 ENABLED = True
 
@@ -47,16 +49,18 @@ def radio_metadata(title, artist=''):
     return RadioMetadata(title, '' if is_id(artist) else artist)
 
 
-def attach(bus, publish):
+def attach(bus, publish, url=''):
     """Observe the existing audio bus only when this feature is enabled."""
-    return _MetadataReader(bus, publish) if ENABLED else None
+    return _MetadataReader(bus, publish, url) if ENABLED else None
 
 
 class _MetadataReader:
-    def __init__(self, bus, publish):
+    def __init__(self, bus, publish, url):
         self._bus = bus
         self._publish = publish
         self._last_raw = None
+        self._nrj = url == NRJ_FRANCE.url
+        self._lookup = None
         self._handler = bus.connect('message::tag', self._on_tag)
 
     def close(self):
@@ -64,7 +68,14 @@ class _MetadataReader:
         handler, self._handler = self._handler, 0
         if handler:
             self._bus.disconnect(handler)
+        if self._lookup is not None:
+            self._lookup.close()
+            self._lookup = None
         self._last_raw = self._publish = None
+
+    def _on_lookup(self, text):
+        if self._handler:
+            self._publish(radio_metadata(*text) if text else None)
 
     def _on_tag(self, bus, message):
         if not self._handler:
@@ -82,4 +93,14 @@ class _MetadataReader:
         # Codec/bitrate messages can repeat the same title many times.
         if raw != self._last_raw:
             self._last_raw = raw
-            self._publish(radio_metadata(*raw))
+            metadata = radio_metadata(*raw)
+            self._publish(metadata)
+            if self._nrj:
+                # The provider is optional and lazy: local music, other
+                # stations and real inline titles need no HTTP client.
+                from gnomemusic.nrjmetadata import NrjMetadata, broadcast_id
+                track = broadcast_id(raw[0]) if metadata is None else None
+                if track and self._lookup is None:
+                    self._lookup = NrjMetadata(self._on_lookup)
+                if self._lookup is not None:
+                    self._lookup.set_track(track)

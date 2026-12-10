@@ -396,7 +396,8 @@ class GstPlayer(GObject.GObject):
                 if self._radio_metadata_reader is None:
                     self._radio_metadata_reader = attach_radio_metadata(
                         self._bus,
-                        lambda metadata: self.emit('radio-metadata', metadata))
+                        lambda metadata: self.emit('radio-metadata', metadata),
+                        self._player.props.uri)
                 self._radio_playing = True
                 self._state = Playback.LOADING
                 self.notify('state')

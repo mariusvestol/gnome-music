@@ -37,10 +37,16 @@ the existing GTK/libadwaita interface and adds:
   to 256 KiB / four seconds, and no disk cache, external player, server,
   background service, metadata polling or automatic reconnect loop.
   There is no radio connection before Play, after Stop, or after quitting.
-  Song information is read from the same stream when the station supplies
-  it, and appears in the radio view, player bar and desktop media controls.
-  Missing information and NRJ's numeric placeholders fall back to the
-  station name. There are no separate metadata requests or artwork downloads.
+  Song information appears in the radio view, player bar and desktop media
+  controls. NRJ's technical stream IDs trigger a small asynchronous lookup
+  from NRJ's own metadata service, at most once every 15 seconds; repeated
+  IDs do not poll. Titles are shown only when they match the broadcast ID.
+  NRJ may provide a programme name instead of a song, or no information.
+  Missing information falls back to the station name. A failed, malformed
+  or timed-out lookup disables further lookups until radio playback is
+  restarted, without stopping or reconnecting the audio stream. Requests
+  have a five-second deadline and a 16 KiB response limit. There are no
+  artwork downloads, API keys, third-party metadata services or new dependencies.
   Network errors stop the radio without changing the local queue; local
   playback works offline and Resume Music remains available.
   Decoding, TLS and audio output still need some CPU and memory while live;
@@ -117,11 +123,16 @@ No music files or saved playlists are changed by the tests.
 
 Radio song information is an optional module: `gnomemusic/radiometadata.py`.
 Set its `ENABLED` constant to `False` and reopen Music to disable it, including
-the metadata request header and event listener. Radio audio, volume and local
-music remain available. The reader is created only when radio playback starts
-and detached on Stop; the views simply fall back to the station name when
-`Player.radio_metadata` is empty. Parsing and filtering live entirely in this
-module, separate from station definitions, the playback queue and audio logic.
+the ICY request header, event listener and separate NRJ info requests. Its
+lazy `gnomemusic/nrjmetadata.py` provider uses the existing libsoup library;
+only the metadata reader owns it. Neither module controls audio playback.
+The reader is created only when radio playback starts and detached on Stop,
+switching to local music or quitting. Pending requests and timers are cancelled
+and the HTTP session released. The views fall back to the station name when
+`Player.radio_metadata` is empty. Radio audio, volume and local music work with
+the feature disabled or its endpoint unreachable. There is no metadata polling
+or background service. The first-party endpoint is
+`https://players.nrjaudio.fm/wr_api/live/fr?ver=2&fmt=json&act=get_cur&id_wr=158&cp=utf8`.
 
 Artwork is decoded at the size used by the view, including the display's
 HiDPI scale, and the shared texture cache is limited to 64 MiB. At most four
