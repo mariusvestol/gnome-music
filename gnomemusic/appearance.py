@@ -9,6 +9,14 @@ from gnomemusic.signals import connect_weak
 
 DEFAULT_ACCENT = '#0860f2'
 
+# Cream, peach, clay and sage by day; deep teal and copper by night.
+LIGHT_GENRE_COLORS = (
+    '#f6e8d9', '#dcc5ae', '#a6ad8c', '#d6a080', '#e8c9b5',
+    '#bd947c', '#e9decc', '#c4b99a', '#939c78', '#bec2a4')
+DARK_GENRE_COLORS = (
+    '#0a2e3a', '#214c57', '#17515a', '#965e43', '#173f49',
+    '#704c3a', '#123b47', '#855540', '#1f5960', '#154651')
+
 
 def parse_accent(value):
     color = Gdk.RGBA()
@@ -118,7 +126,13 @@ class Appearance:
         @define-color theme_selected_fg_color @accent_fg_color;
         @define-color selected_bg_color @accent_bg_color;
         @define-color selected_fg_color @accent_fg_color;
+        @define-color genre_fg_color {'#fbf2e8' if dark else '#302e28'};
+        @define-color genre_shade_color {'#000000' if dark else '#ffffff'};
         """
+        genre_colors = DARK_GENRE_COLORS if dark else LIGHT_GENRE_COLORS
+        css += ''.join(
+            f'@define-color genre_tone_{index} {value};\n'
+            for index, value in enumerate(genre_colors))
         self._accent.load_from_data((css + self._accent_rules).encode())
 
     def close(self):

@@ -127,7 +127,7 @@ viewswitcherbar viewswitcher button.toggle > stack > box.narrow {
   min-width: 48px;
 }
 
-/* Genre collections have stable colors and retain the app's rounded shapes. */
+/* Genres retain their tone across the light and dark palettes. */
 .genre-grid, .genre-grid > child {
   background: transparent;
 }
@@ -137,32 +137,32 @@ button.genre-card {
   border: none;
   border-radius: 14px;
   background-image: none;
-  color: white;
+  color: @genre_fg_color;
 }
-.genre-tone-0 { background-color: #6e468b; }
-.genre-tone-1 { background-color: #214d6b; }
-.genre-tone-2 { background-color: #176151; }
-.genre-tone-3 { background-color: #99451f; }
-.genre-tone-4 { background-color: #8a276f; }
-.genre-tone-5 { background-color: #854826; }
-.genre-tone-6 { background-color: #394e88; }
-.genre-tone-7 { background-color: #8e344c; }
-.genre-tone-8 { background-color: #536325; }
-.genre-tone-9 { background-color: #2f6272; }
+.genre-tone-0 { background-color: @genre_tone_0; }
+.genre-tone-1 { background-color: @genre_tone_1; }
+.genre-tone-2 { background-color: @genre_tone_2; }
+.genre-tone-3 { background-color: @genre_tone_3; }
+.genre-tone-4 { background-color: @genre_tone_4; }
+.genre-tone-5 { background-color: @genre_tone_5; }
+.genre-tone-6 { background-color: @genre_tone_6; }
+.genre-tone-7 { background-color: @genre_tone_7; }
+.genre-tone-8 { background-color: @genre_tone_8; }
+.genre-tone-9 { background-color: @genre_tone_9; }
 button.genre-card:hover {
-  box-shadow: inset 0 0 0 2px alpha(white, 0.35);
+  box-shadow: inset 0 0 0 2px alpha(@genre_fg_color, 0.25);
 }
-.genre-card label, .genre-hero label { color: white; }
+.genre-card label, .genre-hero label { color: @genre_fg_color; }
 .genre-card-title { font-size: 21px; font-weight: 700; }
-.genre-card-count { font-size: 12px; font-weight: 400; opacity: 0.85; }
+.genre-card-count { font-size: 12px; font-weight: 400; opacity: 1; }
 .genre-hero {
   border-radius: 18px;
   padding: 28px;
   background-image: linear-gradient(to bottom, transparent,
-                                     alpha(@theme_bg_color, 0.3));
+                                     alpha(@genre_shade_color, 0.3));
 }
 .genre-title { font-size: 36px; font-weight: 800; }
-.genre-summary { opacity: 0.85; }
+.genre-summary { opacity: 1; }
 button.genre-play {
   background: white;
   color: #202020;
