@@ -25,6 +25,9 @@ def theme_css(assets, dark):
     if assets is None:
         return ''
     css = '''
+    windowcontrols:backdrop {
+      opacity: 1;
+    }
     windowcontrols button,
     windowcontrols button:hover,
     windowcontrols button:active,
