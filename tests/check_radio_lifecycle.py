@@ -46,6 +46,12 @@ def check():
         window.views[View.RADIO]._play_button.emit('clicked')
         assert fixture.spin(6, lambda: player.props.state == Playback.PLAYING)
         assert not window.views[View.RADIO]._resume_button.props.visible
+        volume = window._player_toolbar._volume_control
+        volume._menu.popup()
+        assert fixture.spin(1, volume._menu.props.popover.get_mapped)
+        volume._scales[1].set_value(30)
+        assert abs(player.props.volume - .3) < 1e-6
+        # Closing with the compact volume popover open must release audio too.
     except Exception as error:
         errors.append(str(error))
         import traceback

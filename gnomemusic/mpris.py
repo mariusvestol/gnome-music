@@ -211,6 +211,7 @@ class MPRIS(DBusInterface):
             <property name='LoopStatus' type='s' access='readwrite'/>
             <property name='Rate' type='d' access='readwrite'/>
             <property name='Shuffle' type='b' access='readwrite'/>
+            <property name='Volume' type='d' access='readwrite'/>
             <property name='Metadata' type='a{sv}' access='read'>
             </property>
             <property name='Position' type='x' access='read'/>
@@ -290,6 +291,8 @@ class MPRIS(DBusInterface):
             'notify::repeat-mode', self._on_repeat_mode_changed)
         self._player.connect('seek-finished', self._on_seek_finished)
         self._player.connect('queue-changed', self._on_queue_changed)
+        self._player.connect('notify::volume', self._on_volume_changed)
+        self._player.connect('notify::muted', self._on_volume_changed)
 
         self._coremodel = app.props.coremodel
         self._player_model = self._coremodel.props.playlist_sort
@@ -790,9 +793,6 @@ class MPRIS(DBusInterface):
         return mpris_playlists[index + max_count - 1:first_index:-1]
 
     def _get(self, interface_name, property_name):
-        # Some clients (for example GSConnect) try to acesss the volume
-        # property. This results in a crash at startup.
-        # Return nothing to prevent it.
         try:
             return self._get_all(interface_name)[property_name]
         except KeyError:
@@ -833,6 +833,7 @@ class MPRIS(DBusInterface):
                 'PlaybackStatus': GLib.Variant('s', playback_status),
                 'LoopStatus': GLib.Variant('s', self._get_loop_status()),
                 'Rate': GLib.Variant('d', 1.0),
+                'Volume': GLib.Variant('d', self._get_volume()),
                 'Shuffle': GLib.Variant('b', is_shuffle),
                 'Metadata': GLib.Variant('a{sv}', self._get_metadata()),
                 'Position': GLib.Variant('x', position_msecond),
@@ -872,8 +873,10 @@ class MPRIS(DBusInterface):
             if property_name == 'Fullscreen':
                 pass
         elif interface_name == MPRIS.MEDIA_PLAYER2_PLAYER_IFACE:
-            if property_name in ['Rate', 'Volume']:
+            if property_name == 'Rate':
                 pass
+            elif property_name == 'Volume':
+                self._player.set_volume(new_value)
             elif property_name == 'LoopStatus':
                 if new_value == 'None':
                     self._player.props.repeat_mode = RepeatMode.NONE
@@ -889,6 +892,14 @@ class MPRIS(DBusInterface):
         else:
             self._log.warning(
                 "MPRIS does not implement {} interface".format(interface_name))
+
+    def _get_volume(self):
+        return 0. if self._player.props.muted else self._player.props.volume
+
+    def _on_volume_changed(self, *args):
+        self._properties_changed(
+            MPRIS.MEDIA_PLAYER2_PLAYER_IFACE,
+            {'Volume': GLib.Variant('d', self._get_volume())}, [])
 
     def _properties_changed(self, interface_name, changed_properties,
                             invalidated_properties):

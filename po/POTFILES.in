@@ -55,4 +55,5 @@ gnomemusic/widgets/songwidgetmenu.py
 gnomemusic/widgets/soundpage.py
 gnomemusic/widgets/startoggle.py
 gnomemusic/widgets/statusnavigationpage.py
+gnomemusic/widgets/volumecontrol.py
 gnomemusic/window.py

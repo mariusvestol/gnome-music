@@ -93,10 +93,16 @@ class Window(Adw.ApplicationWindow):
         breakpoint = Adw.Breakpoint.new(
             Adw.BreakpointCondition.parse('max-width: 850px'))
         breakpoint.add_setter(self._queue_split, 'collapsed', True)
+        breakpoint.add_setter(
+            self._player_toolbar._volume_control,
+            'visible-child-name', 'compact')
         self.add_breakpoint(breakpoint)
         compact = Adw.Breakpoint.new(
             Adw.BreakpointCondition.parse('max-width: 600px'))
         compact.add_setter(self._queue_split, 'collapsed', True)
+        compact.add_setter(
+            self._player_toolbar._volume_control,
+            'visible-child-name', 'compact')
         compact.add_setter(self._player_toolbar._cover_image, 'visible', False)
         compact.add_setter(
             self._player_toolbar._title_label.get_parent(), 'visible', False)

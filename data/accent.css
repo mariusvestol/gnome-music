@@ -215,6 +215,10 @@ windowcontrols button.maximize {
     #28c840 0, #28c840 5.8px, #1dac2c 6.2px,
     #1dac2c 6.5px, alpha(#1dac2c, 0) 7.2px);
 }
+windowcontrols button:backdrop {
+  background-image: radial-gradient(circle,
+    #d0d0d0 0, #d0d0d0 6.5px, alpha(#d0d0d0, 0) 7.2px);
+}
 windowcontrols button > image {
   -gtk-icon-size: 10px;
   -gtk-icon-shadow: none;

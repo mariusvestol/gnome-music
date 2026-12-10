@@ -32,6 +32,7 @@ from gnomemusic.player import Player, RepeatMode
 from gnomemusic.widgets.currentsongcontrols import CurrentSongControls
 from gnomemusic.widgets.smoothscale import SmoothScale  # noqa: F401
 from gnomemusic.widgets.twolinetip import TwoLineTip
+from gnomemusic.widgets.volumecontrol import VolumeControl
 import gnomemusic.utils as utils
 
 
@@ -59,6 +60,7 @@ class PlayerToolbar(Gtk.ActionBar):
     _title_label = Gtk.Template.Child()
     _queue_button = Gtk.Template.Child()
     scale_and_timer = Gtk.Template.Child()
+    _menu_box = Gtk.Template.Child()
 
     def __init__(self):
         super().__init__()
@@ -119,6 +121,8 @@ class PlayerToolbar(Gtk.ActionBar):
 
         self._player = player
         self._progress_scale.props.player = self._player
+        self._volume_control = VolumeControl(player)
+        self._menu_box.prepend(self._volume_control)
 
         self._player.connect('song-changed', self._update_view)
         self._player.connect(

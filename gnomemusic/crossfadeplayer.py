@@ -54,7 +54,7 @@ class CrossfadePlayer(GObject.GObject):
         self._requested = False
         if self._outgoing is None:
             old.props.state = Playback.STOPPED
-            self._active.set_volume(1.0)
+            self._active.set_fade_volume(1.0)
         self._active.props.state = (
             Playback.PAUSED if self._paused else Playback.PLAYING)
         self.notify('duration')
@@ -90,7 +90,7 @@ class CrossfadePlayer(GObject.GObject):
                 deck.props.state = Playback.STOPPED
                 if deck is self._outgoing:
                     self._outgoing = None
-                    self._active.set_volume(1.0)
+                    self._active.set_fade_volume(1.0)
             return
         if signal == 'eos':
             self._active_ended = True
@@ -134,8 +134,8 @@ class CrossfadePlayer(GObject.GObject):
             fraction = min(
                 1.0, self._fade_elapsed / max(.04, self._fade_length))
             # Complementary gains avoid a combined volume spike at midpoint.
-            self._outgoing.set_volume(1.0 - fraction)
-            self._active.set_volume(fraction)
+            self._outgoing.set_fade_volume(1.0 - fraction)
+            self._active.set_fade_volume(fraction)
             if fraction >= 1:
                 old = self._outgoing
                 self._outgoing = None
@@ -160,7 +160,7 @@ class CrossfadePlayer(GObject.GObject):
         for deck in (pending, outgoing):
             if deck is not None:
                 deck.props.state = Playback.STOPPED
-        self._active.set_volume(1.0)
+        self._active.set_fade_volume(1.0)
         self._requested = False
         self._pending_mode = None
 
@@ -213,7 +213,7 @@ class CrossfadePlayer(GObject.GObject):
             self._pending = next(
                 d for d in self._decks if d is not self._active)
             self._pending.props.state = Playback.STOPPED
-            self._pending.set_volume(0.0)
+            self._pending.set_fade_volume(0.0)
             self._pending.props.url = value
             self._pending_mode = self._requesting
             self._pending.props.state = (

@@ -31,15 +31,12 @@ import typing
 
 import gi
 gi.require_version('GstPbutils', '1.0')
-from gi.repository import GLib, GObject, GstPbutils, Gtk
+from gi.repository import Gio, GLib, GObject, GstPbutils, Gtk
 
 from gnomemusic.coresong import CoreSong
 from gnomemusic.gstplayer import Playback
 from gnomemusic.crossfadeplayer import CrossfadePlayer
 from gnomemusic.widgets.songwidget import SongWidget
-
-if typing.TYPE_CHECKING:
-    from gi.repository import Gio
 
 
 class RepeatMode(Enum):
@@ -368,6 +365,8 @@ class Player(GObject.GObject):
 
     state = GObject.Property(type=int, default=Playback.STOPPED)
     duration = GObject.Property(type=float, default=-1.)
+    volume = GObject.Property(type=float, minimum=0., maximum=1., default=1.)
+    muted = GObject.Property(type=bool, default=False)
     radio_station = GObject.Property(type=object)
     radio_status = GObject.Property(type=str, default='')
 
@@ -398,6 +397,8 @@ class Player(GObject.GObject):
             "items-changed", self._on_playlist_model_items_changed)
 
         self._settings = application.props.settings
+        for key in ('volume', 'muted'):
+            self._settings.bind(key, self, key, Gio.SettingsBindFlags.DEFAULT)
         self._settings.connect("changed::repeat", self._on_repeat_mode_changed)
 
         self._repeat = RepeatMode(self._settings.get_enum("repeat"))
@@ -479,6 +480,20 @@ class Player(GObject.GObject):
     def close(self):
         self.stop()
         self._playlist._discoverer.stop()
+
+    def set_volume(self, volume):
+        """Set audible volume, remembering the last level when muted."""
+        volume = max(0., min(1., volume))
+        if volume > 0:
+            self.props.volume = volume
+        self.props.muted = volume == 0
+
+    def toggle_mute(self):
+        if self.props.volume == 0:
+            self.props.volume = 1.
+            self.props.muted = False
+        else:
+            self.props.muted = not self.props.muted
 
     @GObject.Property(
         type=bool, default=False, flags=GObject.ParamFlags.READABLE)

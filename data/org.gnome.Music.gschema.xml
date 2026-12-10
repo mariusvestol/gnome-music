@@ -47,6 +47,16 @@
             <default>0.0</default>
             <summary>Crossfade duration in seconds; zero disables overlap</summary>
         </key>
+        <key type="d" name="volume">
+            <range min="0" max="1"/>
+            <default>1.0</default>
+            <summary>Music playback volume</summary>
+            <description>Volume within Music, independent of other applications.</description>
+        </key>
+        <key type="b" name="muted">
+            <default>false</default>
+            <summary>Mute Music while retaining its volume</summary>
+        </key>
         <key type="ai" name="window-size">
             <default>[768, 600]</default>
             <summary>Window size</summary>

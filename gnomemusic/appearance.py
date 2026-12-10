@@ -6,6 +6,7 @@ from pathlib import Path
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from gnomemusic.signals import connect_weak
+from gnomemusic.windowcontrols import find_assets, theme_css
 
 DEFAULT_ACCENT = '#0860f2'
 
@@ -84,6 +85,9 @@ class Appearance:
         self._accent_rules = Gio.resources_lookup_data(
             '/org/gnome/Music/accent.css', Gio.ResourceLookupFlags.NONE
         ).get_data().decode()
+        assets = find_assets()
+        self._window_controls = {
+            dark: theme_css(assets, dark) for dark in (False, True)}
         Gtk.StyleContext.add_provider_for_display(
             self._display, self._accent, Gtk.STYLE_PROVIDER_PRIORITY_USER + 2)
         self._handlers = [
@@ -133,7 +137,8 @@ class Appearance:
         css += ''.join(
             f'@define-color genre_tone_{index} {value};\n'
             for index, value in enumerate(genre_colors))
-        self._accent.load_from_data((css + self._accent_rules).encode())
+        self._accent.load_from_data((
+            css + self._accent_rules + self._window_controls[dark]).encode())
 
     def close(self):
         for source, handler in self._handlers:

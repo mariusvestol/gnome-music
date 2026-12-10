@@ -53,6 +53,15 @@ the existing GTK/libadwaita interface and adds:
   limiter, plus optional crossfade from 1–12 seconds. Zero disables overlap.
   Short songs use at most half their duration for the transition. Pause
   controls both tracks; seeking or skipping ends the active transition.
+- **Volume**: the player bar has a Music-only volume slider and mute button.
+  Smaller windows put the slider in a speaker popover. Volume and mute are
+  saved between launches, work on both local songs and radio, and stay in
+  effect through crossfades. Unmuting restores the previous level. Other
+  apps and system volume are unaffected; MPRIS clients can also adjust it.
+  Volume uses the existing audio pipeline, with no added service or timer.
+- **Window buttons**: use the installed WhiteSur artwork when available,
+  including inactive, hover and maximized states, in light and dark mode.
+  Standard GTK window actions and the system button layout are retained.
 
 Install on Ubuntu 24.04 as your regular user:
 

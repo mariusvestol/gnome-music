@@ -86,6 +86,7 @@ class GstPlayer(GObject.GObject):
 
         self._missing_plugin_messages: List[Gst.Message] = []
         self._settings = application.props.settings
+        self._fade_volume = 1.0
 
         # playbin3 in GStreamer 1.24 can abort in reconfigure_output after
         # an MP3 stream fails to link during a track change. Our two-deck
@@ -97,6 +98,9 @@ class GstPlayer(GObject.GObject):
         self._bus = self._player.get_bus()
         self._bus.add_signal_watch()
         self._setup_replaygain()
+        for key in ('volume', 'muted'):
+            self._settings.connect('changed::' + key, self._update_volume)
+        self._update_volume()
 
         self._settings.connect(
             "changed::replaygain", self._on_replaygain_setting_changed)
@@ -185,8 +189,15 @@ class GstPlayer(GObject.GObject):
             self._settings.get_double('equalizer-preamp') if enabled else 0)
         self._preamp.props.volume = 10 ** (preamp / 20)
 
-    def set_volume(self, volume):
-        self._player.props.volume = volume
+    def set_fade_volume(self, volume):
+        """The fade envelope multiplies, rather than replaces, app volume."""
+        self._fade_volume = volume
+        self._update_volume()
+
+    def _update_volume(self, *args):
+        self._player.props.volume = (
+            self._fade_volume * self._settings.get_double('volume'))
+        self._player.props.mute = self._settings.get_boolean('muted')
 
     def set_radio_mode(self, enabled):
         """Configure the existing deck while stopped, without opening a URI."""

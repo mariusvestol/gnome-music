@@ -163,7 +163,7 @@
       </object>
     </child>
     <child type="end">
-      <object class="GtkBox" id="menuBox">
+      <object class="GtkBox" id="_menu_box">
         <property name="height_request">34</property>
         <property name="focusable">False</property>
         <property name="halign">end</property>
