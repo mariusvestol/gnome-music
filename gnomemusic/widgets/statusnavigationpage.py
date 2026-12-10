@@ -34,7 +34,8 @@ class StatusNavigationPage(Adw.NavigationPage):
 
     __gtype_name__ = "StatusNavigationPage"
     __gsignals__ = {
-        'radio-requested': (GObject.SignalFlags.RUN_FIRST, None, ())
+        'radio-requested': (GObject.SignalFlags.RUN_FIRST, None, ()),
+        'audiobooks-requested': (GObject.SignalFlags.RUN_FIRST, None, ())
     }
 
     _description_label = Gtk.Template.Child()
@@ -50,6 +51,11 @@ class StatusNavigationPage(Adw.NavigationPage):
                            css_classes=['pill', 'suggested-action'])
         radio.connect('clicked', lambda *_: self.emit('radio-requested'))
         self._toolbar.add_bottom_bar(radio)
+        books = Gtk.Button(label=_('Listen to Audiobooks'),
+                           halign=Gtk.Align.CENTER, margin_bottom=24,
+                           css_classes=['pill'])
+        books.connect('clicked', lambda *_: self.emit('audiobooks-requested'))
+        self._toolbar.add_bottom_bar(books)
 
         # FIXME: This is now duplicated here and in GrlTrackerWrapper.
         try:

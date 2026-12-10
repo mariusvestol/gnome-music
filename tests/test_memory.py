@@ -33,6 +33,7 @@ class QueuePlayer(GObject.Object):
     current_song = GObject.Property(type=object)
     position = GObject.Property(type=int, default=0)
     radio_mode = GObject.Property(type=bool, default=False)
+    audiobook = GObject.Property(type=object)
 
     @GObject.Property(type=object)
     def queue_song(self):

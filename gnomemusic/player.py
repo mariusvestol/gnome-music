@@ -370,6 +370,8 @@ class Player(GObject.GObject):
     radio_station = GObject.Property(type=object)
     radio_status = GObject.Property(type=str, default='')
     radio_metadata = GObject.Property(type=object)
+    audiobook = GObject.Property(type=object)
+    audiobook_status = GObject.Property(type=str, default='')
 
     def __init__(self, application):
         """Initialize the player
@@ -390,6 +392,7 @@ class Player(GObject.GObject):
         self._editing_queue = False
         self._saved_song = None
         self._saved_position = 0.
+        self._audiobooks = None
         self._log = application.props.log
         self._playlist = PlayerPlaylist(self._app)
 
@@ -456,9 +459,11 @@ class Player(GObject.GObject):
         if (self.props.radio_station == station
                 and self.props.state != Playback.STOPPED):
             return
-        if not self.props.radio_mode:
+        if not self.props.radio_mode and self.props.audiobook is None:
             self._saved_song = self.props.queue_song
             self._saved_position = max(0., self.get_position())
+        if self.props.audiobook is not None:
+            self.audiobooks.leave()
         self.stop()
         self.props.radio_station = station
         self._gst_player.set_radio_mode(True)
@@ -468,21 +473,37 @@ class Player(GObject.GObject):
         self._gst_player.props.url = station.url
         self._gst_player.props.state = Playback.PLAYING
 
-    def _leave_radio(self):
+    def _leave_radio(self, preserve_position=False):
         self.stop()
         self._gst_player.set_radio_mode(False)
         self.props.radio_station = None
         self.props.radio_status = ''
         self.notify('radio-mode')
-        self._saved_song = None
-        self._saved_position = 0.
+        if not preserve_position:
+            self._saved_song = None
+            self._saved_position = 0.
+
+    @property
+    def audiobooks(self):
+        """Read the small local catalog only when audiobook support is used."""
+        if self._audiobooks is None:
+            from gnomemusic.audiobookplayer import AudiobookPlayer
+            self._audiobooks = AudiobookPlayer(self)
+        return self._audiobooks
+
+    def play_audiobook(self, book, position=None):
+        self.audiobooks.play(book, position)
 
     def resume_music(self):
-        if not self.props.radio_mode or self.props.queue_song is None:
+        if ((not self.props.radio_mode and self.props.audiobook is None)
+                or self.props.queue_song is None):
             return
         song = self.props.queue_song
         position = (self._saved_position if song is self._saved_song else 0.)
-        self._leave_radio()
+        if self.props.radio_mode:
+            self._leave_radio()
+        else:
+            self.audiobooks.leave()
         self._load(song)
         self._gst_player.seek_when_ready(position)
         self._gst_player.props.state = Playback.PLAYING
@@ -513,6 +534,8 @@ class Player(GObject.GObject):
         :returns: True if the current song is not the last one.
         :rtype: bool
         """
+        if self.props.audiobook is not None:
+            return self.props.state in (Playback.PLAYING, Playback.PAUSED)
         return not self.props.radio_mode and self._playlist.has_next()
 
     @GObject.Property(
@@ -523,6 +546,8 @@ class Player(GObject.GObject):
         :returns: True if the current song is not the first one.
         :rtype: bool
         """
+        if self.props.audiobook is not None:
+            return self.props.state in (Playback.PLAYING, Playback.PAUSED)
         return not self.props.radio_mode and self._playlist.has_previous()
 
     @GObject.Property(
@@ -538,7 +563,8 @@ class Player(GObject.GObject):
     def _on_playlist_model_items_changed(self, model, pos, removed, added):
         if self._editing_queue:
             return
-        if (not self.props.radio_mode and removed > 0
+        if (not self.props.radio_mode and self.props.audiobook is None
+                and removed > 0
                 and model.get_n_items() == 0):
             self.stop()
         self._queue_changed()
@@ -634,6 +660,8 @@ class Player(GObject.GObject):
         self.props.repeat_mode = RepeatMode(repeat_mode)
 
     def _on_about_to_finish(self, klass):
+        if self.props.audiobook is not None:
+            return
         if self.props.has_next and not self._gapless_set:
             self._log.debug("Song is about to finish, loading the next one.")
             next_coresong = self._playlist.get_next()
@@ -643,6 +671,9 @@ class Player(GObject.GObject):
             self._gst_player.props.url = new_url
 
     def _on_eos(self, klass):
+        if self.props.audiobook is not None:
+            self.audiobooks.finish()
+            return
         if self.props.radio_mode:
             self.stop()
             self.props.radio_status = _(
@@ -654,6 +685,10 @@ class Player(GObject.GObject):
 
     def _on_error(self, klass=None):
         self.stop()
+        if self.props.audiobook is not None:
+            self.props.audiobook_status = _(
+                'Unable to play this MP3. Check the file and try again.')
+            return
         if self.props.radio_mode:
             self.props.radio_status = _(
                 'Unable to connect. Check your connection and try again.')
@@ -669,6 +704,10 @@ class Player(GObject.GObject):
             self.next()
 
     def _on_stream_start(self, klass):
+        if self.props.audiobook is not None:
+            self.emit('song-changed')
+            self._queue_changed()
+            return
         if self.props.radio_mode:
             return
         if self._gapless_set and self._pending_song is not None:
@@ -706,6 +745,11 @@ class Player(GObject.GObject):
 
         :param CoreSong coresong: The CoreSong to play or None.
         """
+        if self.props.audiobook is not None:
+            if coresong is None:
+                self.play_audiobook(self.props.audiobook)
+                return
+            self.audiobooks.leave()
         if self.props.radio_mode:
             if coresong is None:
                 self.play_radio(self.props.radio_station)
@@ -732,10 +776,14 @@ class Player(GObject.GObject):
         if self.props.radio_mode:
             self.stop()
             return
+        if self.props.audiobook is not None:
+            self.audiobooks.save_progress(force=True)
         self._gst_player.props.state = Playback.PAUSED
 
     def stop(self):
         """Stop"""
+        if self.props.audiobook is not None:
+            self.audiobooks.save_progress(force=True)
         self._gst_player.props.state = Playback.STOPPED
         self._gapless_set = False
         self._pending_song = None
@@ -745,6 +793,10 @@ class Player(GObject.GObject):
 
         Play the next song of the playlist, if any.
         """
+        if self.props.audiobook is not None:
+            self.set_position(min(self.props.duration - .1,
+                                  self.get_position() + 15))
+            return
         if self.props.radio_mode:
             return
         self._gst_player.cancel_transition()
@@ -757,6 +809,9 @@ class Player(GObject.GObject):
 
         Play the previous song of the playlist, if any.
         """
+        if self.props.audiobook is not None:
+            self.set_position(self.get_position() - 15)
+            return
         if self.props.radio_mode:
             return
         position = self._gst_player.props.position
@@ -781,6 +836,9 @@ class Player(GObject.GObject):
             self.play()
 
     def _on_clock_tick(self, klass, tick):
+        if self.props.audiobook is not None:
+            self.audiobooks.save_progress()
+            return
         if self.props.radio_mode:
             return
         self._log.debug("Clock tick {}, player at {} seconds".format(
@@ -839,7 +897,9 @@ class Player(GObject.GObject):
         :returns: The song being played. None if there is no playlist.
         :rtype: CoreSong
         """
-        return None if self.props.radio_mode else self.props.queue_song
+        if self.props.radio_mode or self.props.audiobook is not None:
+            return None
+        return self.props.queue_song
 
     def get_position(self):
         """Get player position.
@@ -868,5 +928,6 @@ class Player(GObject.GObject):
             self._gst_player.seek(position_second)
 
     def _on_seek_finished(self, klass):
-        # FIXME: Just a proxy
+        if self.props.audiobook is not None:
+            self.audiobooks.seek_finished()
         self.emit('seek-finished')

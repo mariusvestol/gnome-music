@@ -209,7 +209,8 @@ class QueuePanel(Gtk.Box):
     def _refresh(self, *args):
         current = self._player.props.queue_song
         self._now_label.props.label = (
-            _('Music on Hold') if self._player.props.radio_mode
+            _('Music on Hold') if (self._player.props.radio_mode
+                                   or self._player.props.audiobook is not None)
             else _('Now Playing'))
         if current is not self._current_song:
             while self._current_contents.get_first_child() is not None:

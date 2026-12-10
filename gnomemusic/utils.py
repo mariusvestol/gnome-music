@@ -72,6 +72,7 @@ class View(IntEnum):
     PLAYLIST = 3
     GENRE = 4
     RADIO = 5
+    AUDIOBOOK = 6
 
 
 def get_album_title(item):

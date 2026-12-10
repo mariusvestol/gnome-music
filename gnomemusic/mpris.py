@@ -287,6 +287,7 @@ class MPRIS(DBusInterface):
         self._player.connect(
             'song-changed', self._on_current_song_changed)
         self._player.connect('notify::state', self._on_player_state_changed)
+        self._player.connect('notify::duration', self._on_book_duration)
         self._player.connect(
             'notify::repeat-mode', self._on_repeat_mode_changed)
         self._player.connect('seek-finished', self._on_seek_finished)
@@ -335,6 +336,8 @@ class MPRIS(DBusInterface):
             return 'Playing'
 
     def _get_loop_status(self):
+        if self._player.props.audiobook is not None:
+            return 'None'
         if self._player.props.repeat_mode == RepeatMode.ALL:
             return "Playlist"
         elif self._player.props.repeat_mode == RepeatMode.SONG:
@@ -343,6 +346,15 @@ class MPRIS(DBusInterface):
             return "None"
 
     def _get_metadata(self, coresong=None, index=None):
+        if coresong is None and self._player.props.audiobook is not None:
+            book = self._player.props.audiobook
+            return {
+                'mpris:trackid': GLib.Variant('o', self._get_song_dbus_path()),
+                'xesam:title': GLib.Variant('s', book.title),
+                'xesam:url': GLib.Variant('s', book.uri),
+                'mpris:length': GLib.Variant('x', int(max(
+                    book.duration, self._player.props.duration, 0) * 1e6)),
+            }
         if coresong is None and self._player.props.radio_mode:
             station = self._player.props.radio_station
             track = self._player.props.radio_metadata
@@ -413,6 +425,9 @@ class MPRIS(DBusInterface):
         :return: a D-Bus id to uniquely identify the song
         :rtype: str
         """
+        if coresong is None and self._player.props.audiobook is not None:
+            return '/org/gnome/GnomeMusic/Audiobook/' + (
+                self._player.props.audiobook.id.encode('utf-8').hex())
         if coresong is None and self._player.props.radio_mode:
             return '/org/gnome/GnomeMusic/Radio/' + (
                 self._player.props.radio_station.id.encode('utf-8').hex())
@@ -485,13 +500,16 @@ class MPRIS(DBusInterface):
 
     def _on_queue_changed(self, player):
         if (self._player.props.radio_mode
+                or self._player.props.audiobook is not None
                 or self._player.props.current_song is not None):
             self._on_player_model_changed(self._player_model, 0, 0, 0)
 
     def _on_current_song_changed(self, player):
+        self._on_repeat_mode_changed(player, None)
         # Repeating a song resets position, but metadata must still be sent
         # when returning from radio or explicitly selecting another song.
         if (not self._player.props.radio_mode
+                and self._player.props.audiobook is None
                 and self._player.props.repeat_mode == RepeatMode.SONG):
             self._seeked(0)
 
@@ -531,6 +549,8 @@ class MPRIS(DBusInterface):
             MPRIS.MEDIA_PLAYER2_PLAYER_IFACE, properties, [])
 
     def _on_player_state_changed(self, klass, args):
+        if self._player.props.audiobook is not None:
+            self._on_player_model_changed(self._player_model, 0, 0, 0)
         playback_status = self._get_playback_status()
         if playback_status == self._previous_playback_status:
             return
@@ -543,7 +563,9 @@ class MPRIS(DBusInterface):
     def _on_repeat_mode_changed(self, player, param):
         properties = {}
 
-        is_shuffled = self._player.props.repeat_mode == RepeatMode.SHUFFLE
+        is_shuffled = (
+            self._player.props.audiobook is None
+            and self._player.props.repeat_mode == RepeatMode.SHUFFLE)
         if is_shuffled != self._previous_is_shuffled:
             properties["Shuffle"] = GLib.Variant("b", is_shuffled)
             self._previous_is_shuffled = is_shuffled
@@ -561,6 +583,12 @@ class MPRIS(DBusInterface):
     def _on_seek_finished(self, player):
         position_second = self._player.get_position()
         self._seeked(int(position_second * 1e6))
+
+    def _on_book_duration(self, *args):
+        if self._player.props.audiobook is not None:
+            self._properties_changed(
+                MPRIS.MEDIA_PLAYER2_PLAYER_IFACE,
+                {'Metadata': GLib.Variant('a{sv}', self._get_metadata())}, [])
 
     def _on_player_playlist_changed(self, coremodel, playlist_type):
         self._player_playlist_type = playlist_type
@@ -712,7 +740,8 @@ class MPRIS(DBusInterface):
 
         :param str path: Identifier of the track to skip to
         """
-        if self._player.props.radio_mode:
+        if (self._player.props.radio_mode
+                or self._player.props.audiobook is not None):
             for index, song in enumerate(self._player_model):
                 if self._get_song_dbus_path(song, index) == path:
                     self._player.play_queue_position(index)
@@ -832,8 +861,11 @@ class MPRIS(DBusInterface):
         elif interface_name == MPRIS.MEDIA_PLAYER2_PLAYER_IFACE:
             position_msecond = int(self._player.get_position() * 1e6)
             playback_status = self._get_playback_status()
-            is_shuffle = (self._player.props.repeat_mode == RepeatMode.SHUFFLE)
+            is_shuffle = (self._player.props.audiobook is None
+                          and self._player.props.repeat_mode
+                          == RepeatMode.SHUFFLE)
             can_play = (self._player.props.radio_mode
+                        or self._player.props.audiobook is not None
                         or self._player.props.current_song is not None)
             has_previous = (self._player.props.has_previous)
             return {

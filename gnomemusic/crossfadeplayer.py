@@ -34,6 +34,7 @@ class CrossfadePlayer(GObject.GObject):
         self._pending_mode = None
         self._active_ended = False
         self._radio = False
+        self._sequential = False
         for deck in self._decks:
             for signal in ('about-to-finish', 'clock-tick', 'eos', 'error',
                            'seek-finished', 'stream-start', 'radio-metadata'):
@@ -63,7 +64,8 @@ class CrossfadePlayer(GObject.GObject):
         self.emit('stream-start')
 
     def _request_next(self, mode):
-        if self._radio or self._pending is not None or self._requested:
+        if (self._radio or self._sequential or self._pending is not None
+                or self._requested):
             return
         self._requested = True
         self._requesting = mode
@@ -111,7 +113,8 @@ class CrossfadePlayer(GObject.GObject):
     def _notify_state(self, deck, pspec):
         if deck is not self._active:
             return
-        if (not self._radio and deck.props.state == Playback.PLAYING
+        if (not self._radio and not self._sequential
+                and deck.props.state == Playback.PLAYING
                 and not self._timer):
             self._last_tick = GLib.get_monotonic_time()
             self._timer = GLib.timeout_add(40, self._update)
@@ -170,6 +173,14 @@ class CrossfadePlayer(GObject.GObject):
         self._radio = enabled
         self._active.set_radio_mode(enabled)
         self.notify('duration')
+
+    def set_sequential_mode(self, enabled):
+        """Single-file books have no crossfade/preload loop or second deck."""
+        self.cancel_transition()
+        self._sequential = enabled
+        if self._timer:
+            GLib.source_remove(self._timer)
+            self._timer = 0
 
     def seek_when_ready(self, seconds):
         self._active.seek_when_ready(seconds)

@@ -8,6 +8,10 @@ the existing GTK/libadwaita interface and adds:
 - **Home**: the opening tab shows your playlists, recently played albums,
   genre shortcuts and albums from your library. Listening history stays
   local and survives restarts; existing Tracker play history is included.
+- **Audiobooks**: local MP3 books with per-book resume, 15-second skips and
+  optional JSON chapters and synchronized text. The reader uses your chosen
+  light/dark accent color. Available from Audiobooks (Alt+7), including when
+  the music library is empty or Tracker is unavailable. See the guide below.
 - **Genres**: colorful rounded cards open collections of albums, circular
   artist cards, songs and labeled playlists. Genres also appear in the main
   search alongside albums, artists and songs. Use See All to browse a full
@@ -115,6 +119,100 @@ launcher is backed up under `$XDG_STATE_HOME/gnome-music-mod/backups/`
 The application uses its own ID and settings path, `/org/gnome/Music/Mod/`.
 It shares the music library and saved playlists with GNOME Music. The queue
 is temporary and lasts for the current app session; sound settings persist.
+
+## Audiobooks: adding books and synchronized text
+
+An **MP3 is sufficient**. JSON is optional and can be added later; no PDF,
+cover image, transcription service, server or internet connection is required.
+This version treats one MP3 as one book. Chapters are positions within that
+recording, so playback naturally continues from one chapter to the next.
+
+1. Open **Audiobooks → + (Add Audiobook)** and select an MP3 or JSON file.
+2. Selecting `book.mp3` also checks for `book.json` in the same folder. If
+   there is no usable JSON, the book still plays normally.
+3. Selecting a JSON file uses its `audioFile` field to locate the MP3,
+   relative to the JSON file's folder. Names need not match: the existing
+   `sync-full.json` pointing to `lever-cbr.mp3` works directly.
+4. Open a book and use the document button **Add or Replace Text (JSON)**
+   to attach text later. This preserves the book's listening position.
+
+Files are linked in place, not copied or modified. Keep them in a stable local
+folder, for example `~/Audiobooks/My Book/`. Put books outside your indexed
+Music folder if you do not want Tracker to also list them as songs.
+Removing a book through **… → Remove from Audiobooks** only removes its
+catalog entry and saved position; it never deletes the MP3 or JSON.
+
+Example folder:
+
+```text
+My Book/
+  book.mp3
+  book.json      (optional)
+```
+
+Example `book.json` (UTF-8):
+
+```json
+{
+  "title": "My Book",
+  "language": "en",
+  "audioFile": "book.mp3",
+  "chapters": [
+    {"title": "Part One", "level": "part", "start": 0.0},
+    {"title": "Chapter 1", "level": "chapter", "start": 0.0},
+    {"title": "Chapter 2", "level": "chapter", "start": 315.5}
+  ],
+  "segments": [
+    {"id": "seg-000001", "start": 1.2, "text": "The first sentence."},
+    {"id": "seg-000002", "start": 4.8, "text": "The next sentence."}
+  ]
+}
+```
+
+- `start` is a finite, nonnegative number of **seconds from the beginning
+  of this MP3**, not a chapter-relative offset. Entries must be in time order.
+  Timings must match the exact recording, including introductions or silence.
+- Each segment has `start` and plain `text`. Music highlights the segment
+  from its start until the next segment begins; this is sentence/passage
+  synchronization, not generated word-by-word timing. Click a passage to
+  jump to it. Before the first timestamp, no passage is highlighted.
+- `chapters` and `segments` may each be omitted or empty. Chapters have
+  `title` and `start`, with optional `level` (`chapter` or `part`). Existing
+  `segmentIndex`, segment `id` and `language` fields are accepted but are
+  not needed for playback. `audioFile` is required when importing via JSON;
+  it may be omitted when explicitly attaching JSON to an already chosen MP3.
+  If supplied, it must refer to that MP3.
+- JSON is validated before use (16 MiB, 100,000 passages and 2,000 chapter
+  markers maximum). Missing or invalid text displays a message and leaves
+  audio available. Music does not generate timestamps or run speech models.
+
+Use the chapter chooser to jump between chapters, the player bar to seek,
+and the skip buttons to move 15 seconds. Scrolling through the text manually
+pauses automatic scrolling; **Follow Playback** brings you back. Text uses
+Music's current accent, adjusted for readability, with separate light/dark
+settings. The current passage is emphasized.
+
+Position is saved locally on pause, seek, switching sources and normal exit,
+and at most every 15 seconds during continuous playback. A crash may lose
+those last few seconds. Finished books start from the beginning on Play.
+The catalog is `$XDG_DATA_HOME/gnome-music-mod/audiobooks.json` (normally
+`~/.local/share/gnome-music-mod/audiobooks.json`). It contains paths and
+progress, not copies of audio or text. Reimporting the same MP3 updates its
+text association without duplicating the book or resetting progress.
+
+Audiobooks share Music's GStreamer deck, equalizer, volume and media controls.
+The music queue is preserved; **Resume Music** returns to it. Crossfade,
+shuffle and music play counts do not apply to books. Transcript JSON is read
+on demand off the UI thread. GTK creates only the text rows it needs. Text
+and reader update timers are released when leaving the reader. There is no book
+scanner, network request, separate player, background process or new runtime
+dependency. Closing Music stops playback and all updates.
+
+Implementation is separated into `audiobooks.py` (format/catalog),
+`audiobookplayer.py` (resume and transport integration) and
+`views/audiobooksview.py` (shelf/import/reader).
+
+## Verification
 
 Verification (uses synthesized WAV/MP3 files and silent GStreamer sinks;
 the radio tests use ffmpeg and a local HTTP fixture, not public stations):

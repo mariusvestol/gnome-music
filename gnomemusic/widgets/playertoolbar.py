@@ -131,6 +131,9 @@ class PlayerToolbar(Gtk.ActionBar):
         self._player.connect('notify::radio-status', self._update_radio_status)
         self._player.connect(
             'notify::radio-metadata', self._update_radio_status)
+        self._player.connect('notify::duration', self._update_book_status)
+        self._player.connect(
+            'notify::audiobook-status', self._update_book_status)
         self._player.connect(
             'queue-changed', lambda *args: self._sync_prev_next())
 
@@ -150,7 +153,12 @@ class PlayerToolbar(Gtk.ActionBar):
     @Gtk.Template.Callback()
     def _on_progress_value_changed(self, progress_scale):
         seconds = int(progress_scale.get_value() / 60)
-        self._progress_time_label.set_label(utils.seconds_to_string(seconds))
+        if self._player and self._player.props.audiobook is not None:
+            from gnomemusic.audiobooks import format_time
+            self._progress_time_label.set_label(format_time(seconds))
+        else:
+            self._progress_time_label.set_label(
+                utils.seconds_to_string(seconds))
 
     @Gtk.Template.Callback()
     def _on_prev_button_clicked(self, button):
@@ -179,8 +187,10 @@ class PlayerToolbar(Gtk.ActionBar):
             GLib.Variant("s", str(new_state)))
 
     def _sync_playing(self, player, state):
+        self._sync_prev_next()
         if (self._player.props.state == Playback.STOPPED
                 and not self._player.props.radio_mode
+                and self._player.props.audiobook is None
                 and not self._player.props.has_next
                 and not self._player.props.has_previous):
             self.props.revealed = False
@@ -207,6 +217,11 @@ class PlayerToolbar(Gtk.ActionBar):
     def _sync_prev_next(self):
         self._next_button.props.sensitive = self._player.props.has_next
         self._prev_button.props.sensitive = self._player.props.has_previous
+        book = self._player.props.audiobook is not None
+        self._next_button.props.tooltip_text = (
+            _('Forward 15 Seconds') if book else _('Next'))
+        self._prev_button.props.tooltip_text = (
+            _('Back 15 Seconds') if book else _('Previous'))
 
     def _update_view(self, player):
         """Update all visual elements on song change
@@ -215,12 +230,22 @@ class PlayerToolbar(Gtk.ActionBar):
         """
         coresong = player.props.current_song
         radio = player.props.radio_mode
+        book = player.props.audiobook
         self.scale_and_timer.props.visible = not radio
-        self._repeat_menu_button.props.visible = not radio
-        self._repeat_action.set_enabled(not radio)
-        self._play_button.props.sensitive = radio or coresong is not None
+        self._repeat_menu_button.props.visible = not radio and book is None
+        self._repeat_action.set_enabled(not radio and book is None)
+        self._play_button.props.sensitive = (
+            radio or book is not None or coresong is not None)
         self._sync_prev_next()
         self._sync_playing(player, None)
+        if book is not None:
+            self._title_label.props.label = book.title
+            self._tooltip.props.title = book.title
+            self._cover_paintable.props.coreobject = None
+            self._cover_image.set_from_icon_name('audio-x-generic-symbolic')
+            self._cover_image.props.pixel_size = 36
+            self._update_book_status()
+            return
         if radio:
             title = player.props.radio_station.name
             self._title_label.props.label = title
@@ -250,6 +275,16 @@ class PlayerToolbar(Gtk.ActionBar):
         self._tooltip.props.subtitle = artist
 
         self._cover_image.props.paintable.props.coreobject = coresong
+
+    def _update_book_status(self, *args):
+        book = self._player.props.audiobook
+        if book is not None:
+            from gnomemusic.audiobooks import format_time
+            subtitle = self._player.props.audiobook_status or _('Audiobook')
+            self._artist_label.props.label = subtitle
+            self._tooltip.props.subtitle = subtitle
+            duration = max(book.duration, self._player.props.duration, 0)
+            self._duration_label.props.label = format_time(duration)
 
     def _update_radio_status(self, *args):
         if self._player.props.radio_mode:

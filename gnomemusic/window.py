@@ -37,6 +37,7 @@ from gnomemusic.views.playlistsview import PlaylistsView
 from gnomemusic.views.homeview import HomeView
 from gnomemusic.views.genresview import GenresView
 from gnomemusic.views.radioview import RadioView
+from gnomemusic.views.audiobooksview import AudiobooksView
 from gnomemusic.librarybrowse import LibraryBrowse
 from gnomemusic.widgets.statusnavigationpage import StatusNavigationPage
 from gnomemusic.widgets.headerbar import HeaderBar
@@ -178,7 +179,7 @@ class Window(Adw.ApplicationWindow):
             'title-visible', self._switcher_bar, 'reveal',
             GObject.BindingFlags.SYNC_CREATE)
         self._main_toolbar_view.add_bottom_bar(self._switcher_bar)
-        # Six tabs do not fit side by side in a phone-sized window.
+        # Library tabs do not fit side by side in a phone-sized window.
         self._navigation_names = []
         self._updating_navigation = False
         self._compact_navigation = Gtk.DropDown(
@@ -201,7 +202,10 @@ class Window(Adw.ApplicationWindow):
 
         self.views = [None] * len(View)
         self.views[View.RADIO] = RadioView(self._app)
+        self.views[View.AUDIOBOOK] = AudiobooksView(self._app)
         self._status_navpage.connect('radio-requested', self._show_radio)
+        self._status_navpage.connect(
+            'audiobooks-requested', self._show_audiobooks)
 
         self._navigation_view.add(self._status_navpage)
 
@@ -254,21 +258,31 @@ class Window(Adw.ApplicationWindow):
             self._switch_to_player_view()
         else:
             if not (self._is_main_view_active()
-                    and self._stack.props.visible_child_name == 'radio'):
+                    and self._stack.props.visible_child_name in (
+                        'radio', 'audiobooks')):
                 self._navigation_view.replace_with_tags(["status"])
             self._switch_to_empty_view()
 
     def _show_radio(self, *args):
+        self._show_offline_view('radio')
+
+    def _show_audiobooks(self, *args):
+        self._show_offline_view('audiobooks')
+
+    def _show_offline_view(self, name):
         self._search.props.search_mode_active = False
-        radio = self.views[View.RADIO]
-        if radio.get_parent() is None:
-            page = self._stack.add_titled(radio, 'radio', radio.props.title)
-            page.props.icon_name = radio.props.icon_name
-            self._update_compact_navigation()
+        for index in (View.RADIO, View.AUDIOBOOK):
+            view = self.views[index]
+            if view.get_parent() is None:
+                page = self._stack.add_titled(
+                    view, view.props.name, view.props.title)
+                page.props.icon_name = view.props.icon_name
+        self._update_compact_navigation()
         if self.views[View.ALBUM] is None:
-            self._headerbar.props.state = HeaderBar.State.EMPTY
+            self._headerbar.props.state = HeaderBar.State.MAIN
+            self._headerbar._search_button.props.sensitive = False
         self._navigation_view.replace_with_tags(['mainview'])
-        self._stack.props.visible_child_name = 'radio'
+        self._stack.props.visible_child_name = name
 
     def _on_stack_visible_child_changed(self, klass, value):
         self.props.active_view = self._stack.props.visible_child
@@ -328,10 +342,11 @@ class Window(Adw.ApplicationWindow):
             GObject.BindingFlags.BIDIRECTIONAL
             | GObject.BindingFlags.SYNC_CREATE)
 
-        radio_was_visible = self._stack.props.visible_child_name == 'radio'
-        radio = self.views[View.RADIO]
-        if radio.get_parent() is not None:
-            self._stack.remove(radio)
+        previous_view = self._stack.props.visible_child_name
+        for index in (View.RADIO, View.AUDIOBOOK):
+            view = self.views[index]
+            if view.get_parent() is not None:
+                self._stack.remove(view)
         for i in self.views:
             if i.props.title:
                 stackpage = self._stack.add_titled(
@@ -339,8 +354,8 @@ class Window(Adw.ApplicationWindow):
                 stackpage.props.icon_name = i.props.icon_name
             else:
                 self._stack.add_named(i, i.props.name)
-        if radio_was_visible:
-            self._stack.props.visible_child_name = 'radio'
+        if previous_view in ('radio', 'audiobooks'):
+            self._stack.props.visible_child_name = previous_view
         self._update_compact_navigation()
 
     @GObject.Property(
@@ -417,6 +432,8 @@ class Window(Adw.ApplicationWindow):
                 self._switch_to_view("genres")
             if keyval in [Gdk.KEY_6, Gdk.KEY_KP_6]:
                 self._show_radio()
+            if keyval in [Gdk.KEY_7, Gdk.KEY_KP_7]:
+                self._show_audiobooks()
         # No modifier
         else:
             if (keyval == Gdk.KEY_AudioPlay

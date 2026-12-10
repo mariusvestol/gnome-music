@@ -104,3 +104,17 @@ button.star.interacted.starred image {
 button.star.interacted:not(.starred) image {
   animation: rotate_unstar 0.4s ease;
 }
+/* Read-along uses the same contrast-adjusted accent as Music's appearance
+ * settings. GTK recycles the rows; the entire book is never laid out at once. */
+.audiobook-reader { background: transparent; }
+.audiobook-reader row { border-radius: 12px; }
+.audiobook-reader .audiobook-text {
+    color: @accent_color;
+    font-size: 19px;
+}
+.audiobook-reader .current-passage {
+    font-weight: 700;
+    background-color: alpha(@accent_bg_color, 0.12);
+    border-radius: 10px;
+    padding: 12px;
+}

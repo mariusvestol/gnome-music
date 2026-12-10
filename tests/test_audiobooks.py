@@ -1,0 +1,401 @@
+"""Audiobooks use local MP3 fixtures, temporary catalogs and silent output."""
+import gc
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+import weakref
+
+import test_queue_audio as fixture
+from gi.repository import Gtk
+
+from gnomemusic.audiobooks import (
+    BookLibrary, check_audio_match, load_transcript, prepare_import, read_json)
+from gnomemusic.audiobookplayer import AudiobookPlayer
+from gnomemusic.gstplayer import Playback
+from gnomemusic.mpris import MPRIS
+from gnomemusic.musiclogger import MusicLogger
+from gnomemusic.player import RepeatMode
+from gnomemusic.radio import RadioStation
+from gnomemusic.views.audiobooksview import AudiobooksView
+from gnomemusic.widgets.playertoolbar import PlayerToolbar
+
+
+def document(audio='book.mp3', count=3):
+    return {
+        'title': 'A Book · Éléonore', 'language': 'fr', 'audioFile': audio,
+        'chapters': [
+            {'title': 'Part One', 'level': 'part', 'start': 0.4},
+            {'title': 'Chapter One', 'level': 'chapter', 'start': 0.4},
+            {'title': 'Chapter Two', 'start': 2.0}],
+        'segments': [
+            {'id': f'segment-{index}', 'start': 0.4 + index * 0.8,
+             'text': f'This is passage {index}: <b>plain text</b>.'}
+            for index in range(count)]}
+
+
+class AudiobookFormatTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.audio = self.root / 'book.mp3'
+        self.audio.write_bytes(b'Fixture; parser does not decode audio')
+        self.path = self.root / 'book.json'
+
+    def write(self, data):
+        self.path.write_text(json.dumps(data), encoding='utf-8')
+        return self.path
+
+    def test_existing_format_unicode_chapters_and_timing(self):
+        transcript = load_transcript(self.write(document()))
+        self.assertEqual(transcript.title, 'A Book · Éléonore')
+        self.assertEqual(transcript.segment_at(0), -1)
+        self.assertEqual(transcript.segment_at(.4), 0)
+        self.assertEqual(transcript.segment_at(1.19), 0)
+        self.assertEqual(transcript.segment_at(2.1), 2)
+        self.assertEqual(transcript.chapter_at(.4), 1)
+        self.assertEqual(transcript.chapter_at(3), 2)
+        book, warning = prepare_import(self.path)
+        self.assertEqual(book.audio, str(self.audio))
+        self.assertEqual(book.transcript, str(self.path))
+        self.assertFalse(warning)
+
+    def test_mp3_alone_and_broken_or_optional_sidecar(self):
+        book, warning = prepare_import(self.audio)
+        self.assertEqual(book.title, 'book')
+        self.assertEqual(book.transcript, '')
+        self.path.write_text('{invalid')
+        book, warning = prepare_import(self.audio)
+        self.assertTrue(warning)
+        self.assertEqual(book.audio, str(self.audio))
+        self.write({'chapters': [], 'segments': []})
+        book, warning = prepare_import(self.audio)
+        self.assertFalse(warning)
+        self.assertEqual(book.transcript, str(self.path))
+
+    def test_reject_invalid_timing_and_shapes(self):
+        for value in (float('nan'), float('inf'), -1, True, '1', None,
+                      10 ** 1000):
+            with self.subTest(value=value):
+                data = document()
+                data['segments'][0]['start'] = value
+                with self.assertRaises(ValueError):
+                    load_transcript(self.write(data))
+        for changes in ({'segments': {}}, {'chapters': 'wrong'},
+                        {'segments': [1]}, {'title': None},
+                        {'segments': [{'start': 0, 'text': ''}]}):
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError):
+                    load_transcript(self.write(document() | changes))
+        data = document()
+        data['segments'].reverse()
+        with self.assertRaises(ValueError):
+            load_transcript(self.write(data))
+
+    def test_audio_association_missing_wrong_and_remote(self):
+        for audio in ('missing.mp3', 'https://example.com/book.mp3',
+                      '/absolute.mp3', ''):
+            with self.subTest(audio=audio):
+                with self.assertRaises(ValueError):
+                    prepare_import(self.write(document(audio)))
+        other = self.root / 'other.mp3'
+        other.touch()
+        transcript = load_transcript(self.write(document('other.mp3')))
+        with self.assertRaises(ValueError):
+            check_audio_match(self.audio, self.path, transcript)
+        book, warning = prepare_import(self.audio)
+        self.assertTrue(warning)
+        self.assertEqual(book.title, 'book')
+
+    def test_bounded_reads_and_nonregular_files(self):
+        self.path.write_bytes(b' ' * 1000)
+        with self.assertRaises(ValueError):
+            read_json(self.path, 100)
+        fifo = self.root / 'fifo.json'
+        os.mkfifo(fifo)
+        with self.assertRaises(ValueError):
+            read_json(fifo)
+
+    def test_catalog_resume_duplicate_import_and_remove_keep_files(self):
+        library = BookLibrary(self.root / 'catalog.json')
+        book, _ = prepare_import(self.audio)
+        library.add(book)
+        book.position, book.duration = 123.45, 3600.
+        library.save()
+        identity = book.id
+        self.write(document())
+        updated, _ = prepare_import(self.path)
+        self.assertIs(library.add(updated), book)
+        self.assertEqual(book.position, 123.45)
+        self.assertEqual(len(library.books), 1)
+        restored = BookLibrary(library.path).books[0]
+        self.assertEqual(restored.id, identity)
+        self.assertEqual(restored.position, 123.45)
+        self.assertEqual(restored.transcript, str(self.path))
+        library.remove(book)
+        self.assertTrue(self.audio.exists())
+        self.assertTrue(self.path.exists())
+        self.assertFalse(BookLibrary(library.path).books)
+
+
+class AudiobookPlaybackTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        fixture.QueueAudioTests.setUpClass.__func__(cls)
+        cls.mp3 = Path(cls.temp.name) / 'book.mp3'
+        subprocess.run([
+            'ffmpeg', '-loglevel', 'error', '-y', '-f', 'lavfi',
+            '-i', 'sine=frequency=250:sample_rate=22050:duration=12',
+            '-codec:a', 'libmp3lame', '-b:a', '64k', str(cls.mp3)], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def setUp(self):
+        fixture.QueueAudioTests.setUp(self)
+        self.app.props.coregrilo.get_song_art = (
+            lambda song, *args: setattr(song.props, 'thumbnail', 'generic'))
+        self.state = tempfile.TemporaryDirectory()
+        self.addCleanup(self.state.cleanup)
+        self.catalog = Path(self.state.name) / 'catalog.json'
+        self.player._audiobooks = AudiobookPlayer(self.player, self.catalog)
+        self.book, _ = prepare_import(self.mp3)
+        self.player.audiobooks.library.add(self.book)
+        self.app.props.player = self.player
+        self.app.props.window = SimpleNamespace(show_toast=Mock())
+
+    def tearDown(self):
+        fixture.QueueAudioTests.tearDown(self)
+
+    def start_book(self, position=None):
+        self.player.play_audiobook(self.book, position)
+        self.assertTrue(fixture.spin(3, lambda:
+            self.player.props.state == Playback.PLAYING
+            and self.player.props.duration > 0))
+        if position:
+            self.assertTrue(fixture.spin(2, lambda:
+                self.player.get_position() >= position - .15))
+
+    def test_mp3_without_json_seek_volume_pause_resume_and_restart(self):
+        self.start_book(3)
+        self.assertIsNone(self.player.props.current_song)
+        self.assertIs(self.player.props.audiobook, self.book)
+        self.assertEqual(self.player._gst_player._timer, 0)
+        self.assertIsNone(self.player._gst_player._pending)
+        self.player.set_volume(.25)
+        self.assertAlmostEqual(
+            self.player._gst_player._active._player.props.volume, .25)
+        self.player.set_position(5)
+        self.assertTrue(fixture.spin(2, lambda:
+            self.player.get_position() >= 4.95))
+        self.player.pause()
+        self.assertTrue(fixture.spin(2, lambda:
+            self.player.props.state == Playback.PAUSED))
+        saved = BookLibrary(self.catalog).books[0]
+        self.assertGreaterEqual(saved.position, 4.9)
+        self.player.close()
+        # A new controller reads the on-disk checkpoint, not the old object.
+        self.player._audiobooks = AudiobookPlayer(self.player, self.catalog)
+        restored = self.player.audiobooks.library.books[0]
+        self.player.play_audiobook(restored)
+        self.assertTrue(fixture.spin(3, lambda:
+            self.player.props.state == Playback.PLAYING
+            and self.player.get_position() >= 4.9))
+
+    def test_music_queue_survives_book_radio_and_music_switches(self):
+        fixture.QueueAudioTests.start(self)
+        fixture.spin(.3)
+        original = self.player.get_position()
+        queue = self.player.queue_songs()
+        self.start_book(2)
+        self.player.enqueue(self.songs[1])
+        self.assertIs(self.player.props.audiobook, self.book)
+        self.player.play_radio(RadioStation('local', 'Local fixture', self.uri[1]))
+        self.assertTrue(fixture.spin(2, lambda:
+            self.player.props.state == Playback.PLAYING))
+        self.assertIsNone(self.player.props.audiobook)
+        self.start_book()
+        self.assertFalse(self.player.props.radio_mode)
+        self.player.resume_music()
+        self.assertTrue(fixture.spin(2, lambda:
+            self.player.props.current_song is queue[0]
+            and self.player.props.state == Playback.PLAYING
+            and self.player.get_position() >= original - .1))
+        self.assertEqual(self.player.queue_songs()[:len(queue)], queue)
+        self.assertIsNone(self.player.props.audiobook)
+        self.assertFalse(self.player._gst_player._sequential)
+
+    def test_eos_ignores_music_repeat_and_never_starts_queue(self):
+        self.player.props.repeat_mode = RepeatMode.ALL
+        self.app.props.settings.set_double('crossfade-seconds', 4.)
+        self.start_book(11.6)
+        self.assertTrue(fixture.spin(3, lambda:
+            self.player.props.state == Playback.STOPPED))
+        self.assertTrue(self.book.finished)
+        self.assertEqual(self.book.position, 0)
+        self.assertIsNone(self.player.props.current_song)
+        self.assertTrue(BookLibrary(self.catalog).books[0].finished)
+        self.start_book()
+        self.assertFalse(self.book.finished)
+        self.assertLess(self.player.get_position(), 1)
+
+    def test_missing_mp3_is_recoverable_and_keeps_queue(self):
+        self.book.audio += '.missing'
+        self.player.play_audiobook(self.book)
+        self.assertEqual(self.player.props.state, Playback.STOPPED)
+        self.assertIn('not found', self.player.props.audiobook_status)
+        self.assertEqual(len(self.player.queue_songs()), 3)
+        self.book.audio = str(self.mp3)
+        self.start_book()
+        self.assertFalse(self.player.props.audiobook_status)
+
+    def test_unreadable_audio_and_progress_write_failure_do_not_crash(self):
+        invalid = Path(self.state.name) / 'invalid.mp3'
+        invalid.write_bytes(b'This is not audio.')
+        broken, _ = prepare_import(invalid)
+        self.player.audiobooks.library.add(broken)
+        self.player.play_audiobook(broken)
+        self.assertTrue(fixture.spin(3, lambda:
+            'Unable to play' in self.player.props.audiobook_status))
+        self.assertEqual(self.player.props.state, Playback.STOPPED)
+        self.start_book(2)
+        self.player._log = MusicLogger()
+        with patch.object(self.player.audiobooks.library, 'save',
+                          side_effect=OSError('Storage fixture unavailable')):
+            self.player.pause()
+            self.assertTrue(fixture.spin(2, lambda:
+                self.player.props.state == Playback.PAUSED))
+            self.assertIn('Unable to save', self.player.props.audiobook_status)
+
+    def test_rapid_text_load_cancel_and_replacement_release_old_book(self):
+        path = Path(self.state.name) / 'text.json'
+        path.write_text(json.dumps(document('', 3000)))
+        self.book.transcript = str(path)
+        view = AudiobooksView(self.app)
+        self.assertFalse(view._built)
+        self.assertEqual(view._timer, 0)
+        host = Gtk.Window(child=view)
+        try:
+            host.present()
+            for _ in range(5):
+                view.open_book(self.book)
+                view._back()
+            fixture.spin(.2)
+            self.assertIsNone(view._transcript)
+            self.assertIsNone(view._book)
+            self.assertTrue(view._add.props.sensitive)
+            view.open_book(self.book)
+            self.assertTrue(fixture.spin(3, lambda: view._transcript is not None))
+            previous = weakref.ref(view._transcript)
+            view._load_text(path, attach=True)
+            self.assertTrue(fixture.spin(3, lambda: view._job is None))
+            gc.collect()
+            self.assertTrue(previous() is None)
+        finally:
+            host.destroy()
+
+    def test_toolbar_and_mpris_treat_book_as_seekable_not_music(self):
+        toolbar = PlayerToolbar()
+        toolbar.props.player = self.player
+        toolbar.setup_song_controls(self.app)
+        self.start_book()
+        self.assertEqual(toolbar._title_label.props.label, self.book.title)
+        self.assertTrue(toolbar.scale_and_timer.props.visible)
+        self.assertFalse(toolbar._song_controls.props.visible)
+        self.assertFalse(toolbar._repeat_menu_button.props.visible)
+        self.assertTrue(toolbar._prev_button.props.sensitive)
+        self.assertEqual(toolbar._prev_button.props.tooltip_text,
+                         'Back 15 Seconds')
+        mpris = MPRIS.__new__(MPRIS)
+        mpris._player = self.player
+        props = mpris._get_all(MPRIS.MEDIA_PLAYER2_PLAYER_IFACE)
+        self.assertTrue(props['CanPlay'].unpack())
+        self.assertTrue(props['CanSeek'].unpack())
+        self.assertEqual(props['Metadata'].unpack()['xesam:title'], self.book.title)
+        self.assertIn('/Audiobook/', mpris._get_song_dbus_path())
+        self.player.play_queue_position(0)
+        self.assertTrue(fixture.spin(2, lambda:
+            self.player.props.state == Playback.PLAYING))
+        self.assertTrue(toolbar._repeat_menu_button.props.visible)
+        self.assertEqual(toolbar._title_label.props.label, 'Song 0')
+
+    def test_reader_sync_chapters_bounded_rows_and_unmap_cleanup(self):
+        path = Path(self.state.name) / 'text.json'
+        data = document('', 9840)
+        path.write_text(json.dumps(data))
+        self.book.transcript = str(path)
+        view = AudiobooksView(self.app)
+        host = Gtk.Window(child=view, default_width=900, default_height=650)
+        try:
+            host.present()
+            fixture.spin(.1)
+            view.open_book(self.book)
+            self.assertTrue(fixture.spin(3, lambda: view._transcript is not None))
+            self.assertEqual(len(view._transcript.segments), 9840)
+            self.assertLess(len(view._rows), 250)
+            self.assertEqual(view._active, -1)
+            self.start_book(2.1)
+            self.assertTrue(fixture.spin(2, lambda: view._active == 2))
+            self.assertIn('current-passage', view._rows[2].get_css_classes())
+            self.assertGreater(view._timer, 0)
+            view._chapters.props.selected = 0
+            self.assertTrue(fixture.spin(2, lambda:
+                .35 <= self.player.get_position() < 1.))
+            self.assertTrue(view._follow.props.active)
+            view._manual_scroll()
+            self.assertFalse(view._follow.props.active)
+            self.player.pause()
+            self.assertTrue(fixture.spin(2, lambda: view._timer == 0))
+            transcript_ref = weakref.ref(view._transcript)
+            host.set_visible(False)
+            fixture.spin(.1)
+            gc.collect()
+            self.assertIsNone(view._transcript)
+            self.assertTrue(transcript_ref() is None)
+            self.assertEqual(view._timer, 0)
+            host.present()
+            self.assertTrue(fixture.spin(3, lambda: view._transcript is not None))
+            self.assertLess(len(view._rows), 250)
+            view._back()
+            self.assertIsNone(view._transcript)
+        finally:
+            host.destroy()
+
+    def test_invalid_json_does_not_interrupt_audio_and_can_be_replaced(self):
+        path = Path(self.state.name) / 'broken.json'
+        path.write_text('{bad')
+        self.book.transcript = str(path)
+        view = AudiobooksView(self.app)
+        host = Gtk.Window(child=view)
+        try:
+            host.present()
+            view.open_book(self.book)
+            self.start_book(2)
+            self.assertTrue(fixture.spin(2, lambda: view._job is None))
+            self.assertIsNone(view._transcript)
+            self.assertEqual(self.player.props.state, Playback.PLAYING)
+            self.assertIn('still listen', view._notice.props.label)
+            path.write_text(json.dumps(document('')))
+            view._load_text(path, attach=True)
+            self.assertTrue(fixture.spin(2, lambda: view._transcript is not None))
+            self.assertEqual(self.player.props.state, Playback.PLAYING)
+            self.assertGreaterEqual(self.player.get_position(), 2)
+            self.assertEqual(BookLibrary(self.catalog).books[0].title,
+                             'A Book · Éléonore')
+        finally:
+            host.destroy()
+
+    def test_real_application_offline_import_and_shutdown(self):
+        import sys
+        result = subprocess.run([
+            sys.executable,
+            str(Path(__file__).with_name('check_audiobook_lifecycle.py')),
+            str(self.mp3)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Audiobook application shutdown passed', result.stdout)

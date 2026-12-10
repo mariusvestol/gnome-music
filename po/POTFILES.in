@@ -20,6 +20,7 @@ data/ui/help-overlay.ui
 gnomemusic/__init__.py
 gnomemusic/about.py
 gnomemusic/application.py
+gnomemusic/audiobookplayer.py
 gnomemusic/grilowrappers/grltrackerplaylists.py
 gnomemusic/gstplayer.py
 gnomemusic/inhibitsuspend.py
@@ -30,6 +31,7 @@ gnomemusic/playlisttoast.py
 gnomemusic/songtoast.py
 gnomemusic/utils.py
 gnomemusic/views/albumsview.py
+gnomemusic/views/audiobooksview.py
 gnomemusic/views/artistsview.py
 gnomemusic/views/genresongsview.py
 gnomemusic/views/genresview.py
