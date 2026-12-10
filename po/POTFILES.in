@@ -34,6 +34,7 @@ gnomemusic/views/artistsview.py
 gnomemusic/views/genresongsview.py
 gnomemusic/views/genresview.py
 gnomemusic/views/homeview.py
+gnomemusic/views/radioview.py
 gnomemusic/views/playlistsview.py
 gnomemusic/views/searchview.py
 gnomemusic/widgets/albumwidget.py

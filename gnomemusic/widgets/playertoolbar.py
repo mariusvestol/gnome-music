@@ -58,6 +58,7 @@ class PlayerToolbar(Gtk.ActionBar):
     _song_info_box = Gtk.Template.Child()
     _title_label = Gtk.Template.Child()
     _queue_button = Gtk.Template.Child()
+    scale_and_timer = Gtk.Template.Child()
 
     def __init__(self):
         super().__init__()
@@ -68,6 +69,7 @@ class PlayerToolbar(Gtk.ActionBar):
             ArtSize.SMALL.width, ArtSize.SMALL.height)
         CoverPaintable.new_for_image(
             self._cover_image, ArtSize.SMALL, DefaultIconType.ALBUM)
+        self._cover_paintable = self._cover_image.props.paintable
 
         self._tooltip = TwoLineTip()
 
@@ -122,6 +124,7 @@ class PlayerToolbar(Gtk.ActionBar):
         self._player.connect(
             'notify::repeat-mode', self._on_repeat_mode_changed)
         self._player.connect('notify::state', self._sync_playing)
+        self._player.connect('notify::radio-status', self._update_radio_status)
         self._player.connect(
             'queue-changed', lambda *args: self._sync_prev_next())
 
@@ -171,6 +174,7 @@ class PlayerToolbar(Gtk.ActionBar):
 
     def _sync_playing(self, player, state):
         if (self._player.props.state == Playback.STOPPED
+                and not self._player.props.radio_mode
                 and not self._player.props.has_next
                 and not self._player.props.has_previous):
             self.props.revealed = False
@@ -178,7 +182,11 @@ class PlayerToolbar(Gtk.ActionBar):
 
         self.props.revealed = True
 
-        if self._player.props.state == Playback.PLAYING:
+        if (self._player.props.radio_mode
+                and self._player.props.state != Playback.STOPPED):
+            icon_name = 'media-playback-stop-symbolic'
+            tooltip = _('Stop')
+        elif self._player.props.state == Playback.PLAYING:
             icon_name = "media-playback-pause-symbolic"
             tooltip = _("Pause")
         else:
@@ -200,6 +208,25 @@ class PlayerToolbar(Gtk.ActionBar):
         :param Player player: The main player object
         """
         coresong = player.props.current_song
+        radio = player.props.radio_mode
+        self.scale_and_timer.props.visible = not radio
+        self._repeat_menu_button.props.visible = not radio
+        self._repeat_action.set_enabled(not radio)
+        self._play_button.props.sensitive = radio or coresong is not None
+        self._sync_prev_next()
+        self._sync_playing(player, None)
+        if radio:
+            title = player.props.radio_station.name
+            self._title_label.props.label = title
+            self._tooltip.props.title = title
+            self._cover_paintable.props.coreobject = None
+            self._cover_image.set_from_icon_name('music-radio-symbolic')
+            self._cover_image.props.pixel_size = 36
+            self._update_radio_status()
+            return
+        if coresong is None:
+            return
+        self._cover_image.props.paintable = self._cover_paintable
         self._duration_label.props.label = utils.seconds_to_string(
             coresong.props.duration)
         self._progress_time_label.props.label = "0:00"
@@ -217,6 +244,11 @@ class PlayerToolbar(Gtk.ActionBar):
         self._tooltip.props.subtitle = artist
 
         self._cover_image.props.paintable.props.coreobject = coresong
+
+    def _update_radio_status(self, *args):
+        if self._player.props.radio_mode:
+            self._artist_label.props.label = self._player.props.radio_status
+            self._tooltip.props.subtitle = self._player.props.radio_status
 
     @Gtk.Template.Callback()
     def _on_tooltip_query(self, widget, x, y, kb, tooltip, data=None):

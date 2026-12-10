@@ -206,6 +206,7 @@ class Application(Adw.Application):
         self._set_actions()
 
     def do_shutdown(self):
+        self._player.close()
         if self._window and self._window._library_browse:
             self._window._library_browse.close()
         self._appearance.close()

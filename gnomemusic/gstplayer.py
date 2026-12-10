@@ -74,6 +74,12 @@ class GstPlayer(GObject.GObject):
         self._log = application.props.log
         self._seek = False
         self._tick = 0
+        self._radio = False
+        self._radio_playing = False
+        self._buffering = False
+        self._is_live = False
+        self._generation = 0
+        self._resume_position = None
 
         self._clock_id = 0
         self._clock: Optional[Gst.Clock] = None
@@ -97,6 +103,7 @@ class GstPlayer(GObject.GObject):
         self._on_replaygain_setting_changed(self._settings, 'replaygain')
 
         self._bus.connect('message::async-done', self._on_async_done)
+        self._bus.connect('message::buffering', self._on_buffering)
         self._bus.connect(
             "message::duration-changed", self._on_duration_changed)
         self._bus.connect('message::error', self._on_bus_error)
@@ -107,6 +114,7 @@ class GstPlayer(GObject.GObject):
         self._bus.connect("message::stream-start", self._on_bus_stream_start)
 
         self._player.connect("about-to-finish", self._on_about_to_finish)
+        self._player.connect('source-setup', self._on_source_setup)
 
         self._state = Playback.STOPPED
 
@@ -180,8 +188,43 @@ class GstPlayer(GObject.GObject):
     def set_volume(self, volume):
         self._player.props.volume = volume
 
+    def set_radio_mode(self, enabled):
+        """Configure the existing deck while stopped, without opening a URI."""
+        self._radio = enabled
+        self._player.props.buffer_size = 256 * 1024 if enabled else -1
+        self._player.props.buffer_duration = 4 * Gst.SECOND if enabled else -1
+        self.props.duration = -1.
+
+    def _on_source_setup(self, player, source):
+        if self._radio:
+            for name, value in (('timeout', 10), ('retries', 0),
+                                ('keep-alive', False)):
+                if source.find_property(name):
+                    source.set_property(name, value)
+
+    def _on_buffering(self, bus, message):
+        if not self._radio_playing or self._is_live:
+            return
+        self._buffering = message.parse_buffering() < 100
+        self._player.set_state(
+            Gst.State.PAUSED if self._buffering else Gst.State.PLAYING)
+        if self._buffering:
+            self._state = Playback.LOADING
+            self.notify('state')
+
+    def seek_when_ready(self, seconds):
+        self._resume_position = seconds if seconds > 0 else None
+
+    def _emit_for_generation(self, generation, signal, *args):
+        # Streaming-thread callbacks may already be queued when Stop runs.
+        if generation == self._generation and not self._radio:
+            self.emit(signal, *args)
+        return GLib.SOURCE_REMOVE
+
     def _on_about_to_finish(self, klass):
-        GLib.idle_add(self.emit, "about-to-finish")
+        if not self._radio:
+            GLib.idle_add(self._emit_for_generation, self._generation,
+                          'about-to-finish')
 
     def _on_async_done(self, bus, message):
         if self._seek:
@@ -190,11 +233,16 @@ class GstPlayer(GObject.GObject):
 
         if not self._known_duration:
             self._query_duration()
+        if self._resume_position is not None:
+            position, self._resume_position = self._resume_position, None
+            self.seek(position)
 
     def _on_duration_changed(self, bus: Gst.Bus, message: Gst.Message) -> None:
         self._query_duration()
 
     def _query_duration(self) -> None:
+        if self._radio:
+            return
         self._known_duration, duration = self._player.query_duration(
             Gst.Format.TIME)
 
@@ -207,7 +255,7 @@ class GstPlayer(GObject.GObject):
     def _create_clock_tick(self):
         # A PLAYING message can arrive before the new clock is announced.
         # _on_new_clock starts the ticks when that clock becomes available.
-        if self._clock_id > 0 or self._clock is None:
+        if self._radio or self._clock_id > 0 or self._clock is None:
             return
 
         self._clock_id = self._clock.new_periodic_id(
@@ -226,7 +274,8 @@ class GstPlayer(GObject.GObject):
         self._create_clock_tick()
 
     def _on_clock_tick(self, clock, time, id, data):
-        GLib.idle_add(self.emit, "clock-tick", self._tick)
+        GLib.idle_add(self._emit_for_generation, self._generation,
+                      'clock-tick', self._tick)
         self._tick += 1
 
     def _on_bus_element(self, bus, message):
@@ -247,10 +296,12 @@ class GstPlayer(GObject.GObject):
             "Player state changed: {} -> {}".format(old_state, new_state))
 
         if new_state == Gst.State.PAUSED:
-            self._state = Playback.PAUSED
+            self._state = (Playback.LOADING if self._radio_playing
+                           else Playback.PAUSED)
             self._destroy_clock_tick()
         elif new_state == Gst.State.PLAYING:
-            self._state = Playback.PLAYING
+            self._state = (Playback.LOADING if self._buffering
+                           else Playback.PLAYING)
             self._create_clock_tick()
         elif new_state == Gst.State.READY:
             self._state = Playback.LOADING
@@ -260,13 +311,13 @@ class GstPlayer(GObject.GObject):
         self.notify("state")
 
     def _on_bus_error(self, bus, message):
-        if self._is_missing_plugin_message(message):
+        if not self._radio and self._is_missing_plugin_message(message):
             self.props.state = Playback.PAUSED
             self._handle_missing_plugins()
             return True
 
         error, debug = message.parse_error()
-        debug = debug.split('\n')
+        debug = (debug or '').split('\n')
         debug = [('     ') + line.lstrip() for line in debug]
         debug = '\n'.join(debug)
         self._log.warning("URI: {}".format(self.props.url))
@@ -301,6 +352,12 @@ class GstPlayer(GObject.GObject):
         if state == Playback.PAUSED:
             self._player.set_state(Gst.State.PAUSED)
         if state == Playback.STOPPED:
+            self._generation += 1
+            self._radio_playing = False
+            self._buffering = False
+            self._is_live = False
+            self._resume_position = None
+            self._seek = False
             # Changing the state to NULL flushes the pipeline.
             # Thus, the change message never arrives.
             self._player.set_state(Gst.State.NULL)
@@ -308,9 +365,19 @@ class GstPlayer(GObject.GObject):
             self.notify("state")
             self._destroy_clock_tick()
         if state == Playback.LOADING:
+            self._generation += 1
+            self._known_duration = False
+            self._resume_position = None
+            self._seek = False
+            self.props.duration = -1.
             self._player.set_state(Gst.State.READY)
         if state == Playback.PLAYING:
-            self._player.set_state(Gst.State.PLAYING)
+            if self._radio:
+                self._radio_playing = True
+                self._state = Playback.LOADING
+                self.notify('state')
+            result = self._player.set_state(Gst.State.PLAYING)
+            self._is_live = result == Gst.StateChangeReturn.NO_PREROLL
 
     @GObject.Property
     def url(self):
@@ -351,7 +418,7 @@ class GstPlayer(GObject.GObject):
         :return: duration
         :rtype: float
         """
-        if self.props.state == Playback.STOPPED:
+        if self._radio or self.props.state == Playback.STOPPED:
             return -1.
 
         return self._duration

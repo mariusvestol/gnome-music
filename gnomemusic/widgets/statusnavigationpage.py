@@ -33,6 +33,9 @@ class StatusNavigationPage(Adw.NavigationPage):
         TRACKER_OUTDATED = 3
 
     __gtype_name__ = "StatusNavigationPage"
+    __gsignals__ = {
+        'radio-requested': (GObject.SignalFlags.RUN_FIRST, None, ())
+    }
 
     _description_label = Gtk.Template.Child()
     _initial_state = Gtk.Template.Child()
@@ -41,6 +44,12 @@ class StatusNavigationPage(Adw.NavigationPage):
 
     def __init__(self, application: Application) -> None:
         super().__init__()
+
+        radio = Gtk.Button(label=_('Listen to Radio'),
+                           halign=Gtk.Align.CENTER, margin_bottom=24,
+                           css_classes=['pill', 'suggested-action'])
+        radio.connect('clicked', lambda *_: self.emit('radio-requested'))
+        self._toolbar.add_bottom_bar(radio)
 
         # FIXME: This is now duplicated here and in GrlTrackerWrapper.
         try:

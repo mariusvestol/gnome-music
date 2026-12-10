@@ -32,6 +32,11 @@ class QueuePlayer(GObject.Object):
         'song-changed': (GObject.SignalFlags.RUN_FIRST, None, ())}
     current_song = GObject.Property(type=object)
     position = GObject.Property(type=int, default=0)
+    radio_mode = GObject.Property(type=bool, default=False)
+
+    @GObject.Property(type=object)
+    def queue_song(self):
+        return self.props.current_song
 
     def queue_songs(self):
         return self.songs

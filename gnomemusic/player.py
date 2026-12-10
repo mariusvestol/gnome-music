@@ -368,6 +368,8 @@ class Player(GObject.GObject):
 
     state = GObject.Property(type=int, default=Playback.STOPPED)
     duration = GObject.Property(type=float, default=-1.)
+    radio_station = GObject.Property(type=object)
+    radio_status = GObject.Property(type=str, default='')
 
     def __init__(self, application):
         """Initialize the player
@@ -386,6 +388,8 @@ class Player(GObject.GObject):
         self._gapless_set = False
         self._pending_song = None
         self._editing_queue = False
+        self._saved_song = None
+        self._saved_position = 0.
         self._log = application.props.log
         self._playlist = PlayerPlaylist(self._app)
 
@@ -416,6 +420,65 @@ class Player(GObject.GObject):
             'duration', self, 'duration', GObject.BindingFlags.SYNC_CREATE)
         self._gst_player.bind_property(
             'state', self, 'state', GObject.BindingFlags.SYNC_CREATE)
+        self.connect('notify::state', self._on_radio_state)
+
+    @GObject.Property(type=bool, default=False,
+                      flags=GObject.ParamFlags.READABLE)
+    def radio_mode(self):
+        return self.props.radio_station is not None
+
+    @GObject.Property(type=CoreSong, flags=GObject.ParamFlags.READABLE)
+    def queue_song(self):
+        """The local queue's anchor, retained while listening to radio."""
+        return self._playlist.props.current_song
+
+    def _on_radio_state(self, *args):
+        if self.props.radio_mode:
+            self.props.radio_status = {
+                Playback.PLAYING: _('Live'),
+                Playback.LOADING: _('Connecting…'),
+                Playback.PAUSED: _('Connecting…'),
+                Playback.STOPPED: _('Stopped'),
+            }[self.props.state]
+
+    def play_radio(self, station):
+        if (self.props.radio_station == station
+                and self.props.state != Playback.STOPPED):
+            return
+        if not self.props.radio_mode:
+            self._saved_song = self.props.queue_song
+            self._saved_position = max(0., self.get_position())
+        self.stop()
+        self.props.radio_station = station
+        self._gst_player.set_radio_mode(True)
+        self.notify('radio-mode')
+        self.emit('song-changed')
+        self._queue_changed()
+        self._gst_player.props.url = station.url
+        self._gst_player.props.state = Playback.PLAYING
+
+    def _leave_radio(self):
+        self.stop()
+        self._gst_player.set_radio_mode(False)
+        self.props.radio_station = None
+        self.props.radio_status = ''
+        self.notify('radio-mode')
+        self._saved_song = None
+        self._saved_position = 0.
+
+    def resume_music(self):
+        if not self.props.radio_mode or self.props.queue_song is None:
+            return
+        song = self.props.queue_song
+        position = (self._saved_position if song is self._saved_song else 0.)
+        self._leave_radio()
+        self._load(song)
+        self._gst_player.seek_when_ready(position)
+        self._gst_player.props.state = Playback.PLAYING
+
+    def close(self):
+        self.stop()
+        self._playlist._discoverer.stop()
 
     @GObject.Property(
         type=bool, default=False, flags=GObject.ParamFlags.READABLE)
@@ -425,7 +488,7 @@ class Player(GObject.GObject):
         :returns: True if the current song is not the last one.
         :rtype: bool
         """
-        return self._playlist.has_next()
+        return not self.props.radio_mode and self._playlist.has_next()
 
     @GObject.Property(
         type=bool, default=False, flags=GObject.ParamFlags.READABLE)
@@ -435,7 +498,7 @@ class Player(GObject.GObject):
         :returns: True if the current song is not the first one.
         :rtype: bool
         """
-        return self._playlist.has_previous()
+        return not self.props.radio_mode and self._playlist.has_previous()
 
     @GObject.Property(
         type=bool, default=False, flags=GObject.ParamFlags.READABLE)
@@ -450,7 +513,7 @@ class Player(GObject.GObject):
     def _on_playlist_model_items_changed(self, model, pos, removed, added):
         if self._editing_queue:
             return
-        if (removed > 0
+        if (not self.props.radio_mode and removed > 0
                 and model.get_n_items() == 0):
             self.stop()
         self._queue_changed()
@@ -465,7 +528,7 @@ class Player(GObject.GObject):
 
     def _replace_queue(self, songs):
         """Commit the visible order without modifying the library source."""
-        current = self.props.current_song
+        current = self.props.queue_song
         self._app.props.coremodel.detach_playback_queue()
         self._editing_queue = True
         try:
@@ -496,7 +559,7 @@ class Player(GObject.GObject):
             | GObject.BindingFlags.SYNC_CREATE)
         queued.props.state = SongWidget.State.UNPLAYED
         position = (self.props.position + 1
-                    if play_next and self.props.current_song is not None
+                    if play_next and self.props.queue_song is not None
                     else 0 if play_next else len(songs))
         songs.insert(position, queued)
         self._replace_queue(songs)
@@ -504,7 +567,7 @@ class Player(GObject.GObject):
 
     def move_queue_song(self, source, target):
         songs = self.queue_songs()
-        first = self.props.position + 1 if self.props.current_song else 0
+        first = self.props.position + 1 if self.props.queue_song else 0
         if not (first <= source < len(songs) and first <= target < len(songs)):
             return
         songs.insert(target, songs.pop(source))
@@ -512,13 +575,13 @@ class Player(GObject.GObject):
 
     def remove_queue_song(self, position):
         songs = self.queue_songs()
-        first = self.props.position + 1 if self.props.current_song else 0
+        first = self.props.position + 1 if self.props.queue_song else 0
         if first <= position < len(songs):
             songs.pop(position)
             self._replace_queue(songs)
 
     def clear_queue(self):
-        first = self.props.position + 1 if self.props.current_song else 0
+        first = self.props.position + 1 if self.props.queue_song else 0
         self._replace_queue(self.queue_songs()[:first])
 
     def play_queue_position(self, position):
@@ -555,12 +618,21 @@ class Player(GObject.GObject):
             self._gst_player.props.url = new_url
 
     def _on_eos(self, klass):
+        if self.props.radio_mode:
+            self.stop()
+            self.props.radio_status = _(
+                'Broadcast ended. Press Play to reconnect.')
+            return
         self.stop()
         if self._playlist.next():
             self.play(self.props.current_song)
 
     def _on_error(self, klass=None):
         self.stop()
+        if self.props.radio_mode:
+            self.props.radio_status = _(
+                'Unable to connect. Press Play to try again.')
+            return
         self._gapless_set = False
 
         current_song = self.props.current_song
@@ -572,6 +644,8 @@ class Player(GObject.GObject):
             self.next()
 
     def _on_stream_start(self, klass):
+        if self.props.radio_mode:
+            return
         if self._gapless_set and self._pending_song is not None:
             for index, song in enumerate(self._playlist_model):
                 if song is self._pending_song:
@@ -607,6 +681,12 @@ class Player(GObject.GObject):
 
         :param CoreSong coresong: The CoreSong to play or None.
         """
+        if self.props.radio_mode:
+            if coresong is None:
+                self.play_radio(self.props.radio_station)
+                return
+            self._leave_radio()
+
         if self.props.current_song is None:
             coresong = self._playlist.set_song(coresong)
 
@@ -624,6 +704,9 @@ class Player(GObject.GObject):
 
     def pause(self):
         """Pause"""
+        if self.props.radio_mode:
+            self.stop()
+            return
         self._gst_player.props.state = Playback.PAUSED
 
     def stop(self):
@@ -637,6 +720,8 @@ class Player(GObject.GObject):
 
         Play the next song of the playlist, if any.
         """
+        if self.props.radio_mode:
+            return
         self._gst_player.cancel_transition()
         self._on_transition_cancelled(self._gst_player)
         if self._playlist.next():
@@ -647,6 +732,8 @@ class Player(GObject.GObject):
 
         Play the previous song of the playlist, if any.
         """
+        if self.props.radio_mode:
+            return
         position = self._gst_player.props.position
         self._gst_player.cancel_transition()
         self._on_transition_cancelled(self._gst_player)
@@ -661,12 +748,16 @@ class Player(GObject.GObject):
 
     def play_pause(self):
         """Toggle play/pause state"""
-        if self.props.state == Playback.PLAYING:
+        if self.props.radio_mode and self.props.state != Playback.STOPPED:
+            self.stop()
+        elif self.props.state == Playback.PLAYING:
             self.pause()
         else:
             self.play()
 
     def _on_clock_tick(self, klass, tick):
+        if self.props.radio_mode:
+            return
         self._log.debug("Clock tick {}, player at {} seconds".format(
             tick, self._gst_player.props.position))
 
@@ -723,7 +814,7 @@ class Player(GObject.GObject):
         :returns: The song being played. None if there is no playlist.
         :rtype: CoreSong
         """
-        return self._playlist.props.current_song
+        return None if self.props.radio_mode else self.props.queue_song
 
     def get_position(self):
         """Get player position.
@@ -732,7 +823,7 @@ class Player(GObject.GObject):
         :returns: position
         :rtype: float
         """
-        return self._gst_player.props.position
+        return 0. if self.props.radio_mode else self._gst_player.props.position
 
     # TODO: used by MPRIS
     def set_position(self, position_second):
@@ -742,6 +833,8 @@ class Player(GObject.GObject):
         If the position if greater than song duration, do nothing
         :param float position_second: requested position in second
         """
+        if self.props.radio_mode:
+            return
         if position_second < 0.0:
             position_second = 0.0
 

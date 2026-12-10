@@ -36,6 +36,7 @@ from gnomemusic.views.searchview import SearchView
 from gnomemusic.views.playlistsview import PlaylistsView
 from gnomemusic.views.homeview import HomeView
 from gnomemusic.views.genresview import GenresView
+from gnomemusic.views.radioview import RadioView
 from gnomemusic.librarybrowse import LibraryBrowse
 from gnomemusic.widgets.statusnavigationpage import StatusNavigationPage
 from gnomemusic.widgets.headerbar import HeaderBar
@@ -99,6 +100,8 @@ class Window(Adw.ApplicationWindow):
         compact.add_setter(self._player_toolbar._cover_image, 'visible', False)
         compact.add_setter(
             self._player_toolbar._title_label.get_parent(), 'visible', False)
+        compact.add_setter(self._switcher_bar, 'visible', False)
+        compact.add_setter(self._compact_navigation, 'visible', True)
         self.add_breakpoint(compact)
 
     def toggle_queue(self):
@@ -164,11 +167,20 @@ class Window(Adw.ApplicationWindow):
     def _setup_view(self):
         self._headerbar.props.stack = self._stack
         self._main_toolbar_view.add_top_bar(self._headerbar)
-        switcher_bar = Adw.ViewSwitcherBar(stack=self._stack)
+        self._switcher_bar = Adw.ViewSwitcherBar(stack=self._stack)
         self._headerbar._stack_switcher.bind_property(
-            'title-visible', switcher_bar, 'reveal',
+            'title-visible', self._switcher_bar, 'reveal',
             GObject.BindingFlags.SYNC_CREATE)
-        self._main_toolbar_view.add_bottom_bar(switcher_bar)
+        self._main_toolbar_view.add_bottom_bar(self._switcher_bar)
+        # Six tabs do not fit side by side in a phone-sized window.
+        self._navigation_names = []
+        self._updating_navigation = False
+        self._compact_navigation = Gtk.DropDown(
+            visible=False, margin_start=12, margin_end=12,
+            margin_top=6, margin_bottom=6, tooltip_text=_('Library View'))
+        self._compact_navigation.connect(
+            'notify::selected', self._on_compact_navigation)
+        self._main_toolbar_view.add_bottom_bar(self._compact_navigation)
 
         self._search.bind_property(
             "search-mode-active", self._headerbar, "search-mode-active",
@@ -182,6 +194,8 @@ class Window(Adw.ApplicationWindow):
         self._player_toolbar.setup_song_controls(self._app)
 
         self.views = [None] * len(View)
+        self.views[View.RADIO] = RadioView(self._app)
+        self._status_navpage.connect('radio-requested', self._show_radio)
 
         self._navigation_view.add(self._status_navpage)
 
@@ -215,6 +229,10 @@ class Window(Adw.ApplicationWindow):
             statusnp.props.state = StatusNavigationPage.State.EMPTY
 
     def _on_search_mode_changed(self, search, value):
+        if self.views[View.ALBUM] is None:
+            if self._search.props.search_mode_active:
+                self._search.props.search_mode_active = False
+            return
         if self._search.props.search_mode_active:
             self._navigation_view.replace_with_tags(["searchview"])
         else:
@@ -229,11 +247,47 @@ class Window(Adw.ApplicationWindow):
             self._navigation_view.replace_with_tags(["mainview"])
             self._switch_to_player_view()
         else:
-            self._navigation_view.replace_with_tags(["status"])
+            if not (self._is_main_view_active()
+                    and self._stack.props.visible_child_name == 'radio'):
+                self._navigation_view.replace_with_tags(["status"])
             self._switch_to_empty_view()
+
+    def _show_radio(self, *args):
+        self._search.props.search_mode_active = False
+        radio = self.views[View.RADIO]
+        if radio.get_parent() is None:
+            page = self._stack.add_titled(radio, 'radio', radio.props.title)
+            page.props.icon_name = radio.props.icon_name
+            self._update_compact_navigation()
+        if self.views[View.ALBUM] is None:
+            self._headerbar.props.state = HeaderBar.State.EMPTY
+        self._navigation_view.replace_with_tags(['mainview'])
+        self._stack.props.visible_child_name = 'radio'
 
     def _on_stack_visible_child_changed(self, klass, value):
         self.props.active_view = self._stack.props.visible_child
+        name = self._stack.props.visible_child_name
+        if name in self._navigation_names:
+            index = self._navigation_names.index(name)
+            if self._compact_navigation.props.selected != index:
+                self._compact_navigation.props.selected = index
+
+    def _update_compact_navigation(self):
+        pages = list(self._stack.get_pages())
+        self._navigation_names = [p.props.name for p in pages]
+        self._updating_navigation = True
+        self._navigation_titles = Gtk.StringList.new(
+            [p.props.title for p in pages])
+        self._compact_navigation.props.model = self._navigation_titles
+        self._updating_navigation = False
+        self._on_stack_visible_child_changed(None, None)
+
+    def _on_compact_navigation(self, *args):
+        index = self._compact_navigation.props.selected
+        if (not self._updating_navigation
+                and index < len(self._navigation_names)):
+            name = self._navigation_names[index]
+            self._stack.props.visible_child_name = name
 
     def _on_tracker_available(self, klass, value):
         new_state = self._app.props.coregrilo.props.tracker_available
@@ -268,6 +322,10 @@ class Window(Adw.ApplicationWindow):
             GObject.BindingFlags.BIDIRECTIONAL
             | GObject.BindingFlags.SYNC_CREATE)
 
+        radio_was_visible = self._stack.props.visible_child_name == 'radio'
+        radio = self.views[View.RADIO]
+        if radio.get_parent() is not None:
+            self._stack.remove(radio)
         for i in self.views:
             if i.props.title:
                 stackpage = self._stack.add_titled(
@@ -275,6 +333,9 @@ class Window(Adw.ApplicationWindow):
                 stackpage.props.icon_name = i.props.icon_name
             else:
                 self._stack.add_named(i, i.props.name)
+        if radio_was_visible:
+            self._stack.props.visible_child_name = 'radio'
+        self._update_compact_navigation()
 
     @GObject.Property(
         type=HeaderBar, default=None, flags=GObject.ParamFlags.READABLE)
@@ -306,10 +367,12 @@ class Window(Adw.ApplicationWindow):
 
         # Ctrl+<KEY>
         search_active = self._search.props.search_mode_active
+        playlists = self.views[View.PLAYLIST]
+        can_search = playlists is not None and not playlists.rename_active
         if control_mask == modifiers:
             # Open search bar on Ctrl + F
             if (keyval == Gdk.KEY_f
-                    and not self.views[View.PLAYLIST].rename_active
+                    and can_search
                     and not search_active):
                 self._search.props.search_mode_active = True
             # Play / Pause on Ctrl + SPACE
@@ -346,6 +409,8 @@ class Window(Adw.ApplicationWindow):
                 self._switch_to_view("playlists")
             if keyval in [Gdk.KEY_5, Gdk.KEY_KP_5]:
                 self._switch_to_view("genres")
+            if keyval in [Gdk.KEY_6, Gdk.KEY_KP_6]:
+                self._show_radio()
         # No modifier
         else:
             if (keyval == Gdk.KEY_AudioPlay
@@ -365,7 +430,7 @@ class Window(Adw.ApplicationWindow):
             if (keyval == Gdk.KEY_Delete
                     and self._is_main_view_active()
                     and active_view_stack_name == "playlists"
-                    and not self.views[View.PLAYLIST].rename_active):
+                    and can_search):
                 self.activate_action("playlist_delete", None)
 
             # Close the search bar after Esc is pressed
@@ -381,12 +446,13 @@ class Window(Adw.ApplicationWindow):
                 and GLib.unichar_isprint(chr(key_unic))
                 and (modifiers == shift_mask
                      or modifiers == 0)
-                and not self.views[View.PLAYLIST].rename_active):
+                and can_search):
             self._search.props.search_mode_active = True
 
     def _switch_to_view(self, view_name: str) -> None:
         """Switch the view switcher to another page"""
-        if self._is_main_view_active():
+        if (self._is_main_view_active()
+                and self._stack.get_child_by_name(view_name) is not None):
             self._stack.props.visible_child_name = view_name
 
     def _is_main_view_active(self) -> bool:

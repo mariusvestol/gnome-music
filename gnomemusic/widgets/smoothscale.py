@@ -85,14 +85,20 @@ class SmoothScale(Gtk.Scale):
 
         self._previous_state = state
 
-        if (state == Playback.STOPPED
+        if (self._player.props.radio_mode
+                or self._player.props.duration <= 0
+                or state == Playback.STOPPED
                 or state == Playback.LOADING):
             self.set_value(0)
             self.props.sensitive = False
         else:
             self.props.sensitive = True
 
-        if state == Playback.PLAYING:
+        if self._seek_timeout and not self.props.sensitive:
+            GLib.source_remove(self._seek_timeout)
+            self._seek_timeout = None
+
+        if state == Playback.PLAYING and self.props.sensitive:
             self._update_position_callback()
         else:
             self._remove_timeout()
@@ -102,10 +108,11 @@ class SmoothScale(Gtk.Scale):
     def _on_duration_changed(self, klass, arguments):
         duration = self._player.props.duration
 
-        if duration != -1.:
+        if duration > 0:
             self.set_value(0)
             self.set_range(0.0, duration * 60)
             self.set_increments(300, 600)
+        self._on_state_change(klass, arguments)
 
     def _on_smooth_scale_seek_finish(self, value):
         """Prevent stutters when seeking with infinitesimal amounts"""
@@ -123,6 +130,8 @@ class SmoothScale(Gtk.Scale):
         Called every time progress scale is moved. Only after a seek
         has been stable for 100ms, play the song from its location.
         """
+        if self._player.props.radio_mode:
+            return True
         if self._seek_timeout:
             GLib.source_remove(self._seek_timeout)
 
@@ -160,14 +169,18 @@ class SmoothScale(Gtk.Scale):
         the slider SmoothScale move smoothly based on the current song
         duration and scale length.
         """
-        duration = abs(self._player.props.duration)
+        duration = self._player.props.duration
+        if (duration <= 0 or self._player.props.radio_mode
+                or self._player.props.state != Playback.PLAYING):
+            self._remove_timeout()
+            return
 
         style_context = self.get_style_context()
         width = self.get_allocated_width()
         padding = style_context.get_padding()
         width = max(width - (padding.left + padding.right), 1)
 
-        timeout_period = min(1000 * duration // width, 200)
+        timeout_period = max(16, min(1000 * duration // width, 200))
 
         if self._timeout:
             GLib.source_remove(self._timeout)

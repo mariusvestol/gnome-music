@@ -25,6 +25,20 @@ the existing GTK/libadwaita interface and adds:
   Double-click a song, use Play, or use the usual song menu. Changing genre,
   sorting or retagging files leaves the playing queue intact. Alt+1 through
   Alt+5 open Home, Albums, Artists, Playlists and Genres respectively.
+- **Radio**: listen to NRJ France from the Radio tab (Alt+6), or from
+  **Listen to Radio** when the library is empty or Tracker is unavailable.
+  Play connects to the live broadcast; Stop disconnects. Pause on a media
+  key also disconnects, and Play rejoins the current broadcast.
+  **Resume Music** returns to the previous local song and position, with
+  the queue preserved. Choosing a local song also stops the radio.
+  The existing equalizer works on radio; seeking, repeat and crossfade
+  apply to local songs only. Connection errors require a manual retry.
+  Radio uses the existing GStreamer audio deck, a network buffer limited
+  to 256 KiB / four seconds, and no disk cache, external player, server,
+  background service, metadata polling or automatic reconnect loop.
+  There is no radio connection before Play, after Stop, or after quitting.
+  Decoding, TLS and audio output still need some CPU and memory while live;
+  the buffer limit is not a cap on the application's total memory.
 - **Up Next**: show the queue with the list button or Ctrl+J; drag upcoming
   songs to reorder them, use the row menu to move/remove them, or clear
   upcoming songs. Double-click a queued song to play it. Queue edits do not
@@ -75,7 +89,8 @@ The application uses its own ID and settings path, `/org/gnome/Music/Mod/`.
 It shares the music library and saved playlists with GNOME Music. The queue
 is temporary and lasts for the current app session; sound settings persist.
 
-Verification (uses synthesized WAV files and silent GStreamer sinks):
+Verification (uses synthesized WAV/MP3 files and silent GStreamer sinks;
+the radio tests use ffmpeg and a local HTTP fixture, not public stations):
 
 ```sh
 ./run-local --build-only

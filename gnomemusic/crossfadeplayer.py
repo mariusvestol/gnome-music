@@ -32,6 +32,7 @@ class CrossfadePlayer(GObject.GObject):
         self._paused = False
         self._pending_mode = None
         self._active_ended = False
+        self._radio = False
         for deck in self._decks:
             for signal in ('about-to-finish', 'clock-tick', 'eos', 'error',
                            'seek-finished', 'stream-start'):
@@ -61,7 +62,7 @@ class CrossfadePlayer(GObject.GObject):
         self.emit('stream-start')
 
     def _request_next(self, mode):
-        if self._pending is not None or self._requested:
+        if self._radio or self._pending is not None or self._requested:
             return
         self._requested = True
         self._requesting = mode
@@ -109,7 +110,8 @@ class CrossfadePlayer(GObject.GObject):
     def _notify_state(self, deck, pspec):
         if deck is not self._active:
             return
-        if deck.props.state == Playback.PLAYING and not self._timer:
+        if (not self._radio and deck.props.state == Playback.PLAYING
+                and not self._timer):
             self._last_tick = GLib.get_monotonic_time()
             self._timer = GLib.timeout_add(40, self._update)
         self.notify('state')
@@ -162,6 +164,15 @@ class CrossfadePlayer(GObject.GObject):
         self._requested = False
         self._pending_mode = None
 
+    def set_radio_mode(self, enabled):
+        self.props.state = Playback.STOPPED
+        self._radio = enabled
+        self._active.set_radio_mode(enabled)
+        self.notify('duration')
+
+    def seek_when_ready(self, seconds):
+        self._active.seek_when_ready(seconds)
+
     @GObject.Property(type=int)
     def state(self):
         return self._active.props.state
@@ -170,6 +181,9 @@ class CrossfadePlayer(GObject.GObject):
     def state(self, value):
         if value in (Playback.STOPPED, Playback.LOADING):
             self.cancel_transition()
+            if self._timer:
+                GLib.source_remove(self._timer)
+                self._timer = 0
         self._paused = value == Playback.PAUSED
         self._active.props.state = value
         for deck in (self._outgoing, self._pending):
