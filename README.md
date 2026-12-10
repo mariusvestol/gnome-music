@@ -45,8 +45,14 @@ the existing GTK/libadwaita interface and adds:
   Missing information falls back to the station name. A failed, malformed
   or timed-out lookup disables further lookups until radio playback is
   restarted, without stopping or reconnecting the audio stream. Requests
-  have a five-second deadline and a 16 KiB response limit. There are no
-  artwork downloads, API keys, third-party metadata services or new dependencies.
+  have a five-second deadline and a 16 KiB response limit. An optional small
+  cover from NRJ appears in the radio view and player bar. Both views share
+  the same texture; only the current cover is retained, with no image history
+  or disk cache. Image downloads reuse the info session, have a five-second
+  deadline and 64 KiB limit, and decode asynchronously to at most 105 × 105
+  pixels. Large originals are rejected before decoding. Image failures keep
+  the radio icon without affecting text or audio. There are no API keys,
+  third-party metadata services or new dependencies.
   Network errors stop the radio without changing the local queue; local
   playback works offline and Resume Music remains available.
   Decoding, TLS and audio output still need some CPU and memory while live;
@@ -134,7 +140,17 @@ the feature disabled or its endpoint unreachable. There is no metadata polling
 or background service. The first-party endpoint is
 `https://players.nrjaudio.fm/wr_api/live/fr?ver=2&fmt=json&act=get_cur&id_wr=158&cp=utf8`.
 
-Artwork is decoded at the size used by the view, including the display's
+Radio covers are separately optional in `gnomemusic/radioart.py`: set its
+`ENABLED` to `False` and reopen Music to keep text without image requests.
+The provider accepts only image filenames from NRJ and builds a URL under
+`https://players.nrjaudio.fm/live-metadata/player/img/105x/`; it follows no
+redirects. Only JPEG/PNG thumbnails with dimensions up to 256 × 256 are
+accepted. Track changes, Stop and shutdown cancel pending requests/decoding
+and release the current texture. The metadata provider owns the image loader;
+neither can change playback. `radiohttp.py` supplies the shared bounded GET
+implementation, using the existing libsoup session and no extra process.
+
+Local library artwork is decoded at the size used by the view, including the display's
 HiDPI scale, and the shared texture cache is limited to 64 MiB. At most four
 images decode simultaneously. Removed covers, song rows and album views
 release their subscriptions and image data; queue edits retain unchanged

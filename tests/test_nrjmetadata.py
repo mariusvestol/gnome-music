@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from gi.repository import GLib
 from gnomemusic import nrjmetadata as nrj
+from gnomemusic.radiometadata import RadioMetadata
 
 
 def spin(seconds, until=lambda: False):
@@ -45,15 +46,16 @@ class MetadataHandler(BaseHTTPRequestHandler):
         server.active += 1
         try:
             # Capture now so a late response really contains the old song.
-            data = server.data
-            if server.slow_headers:
+            art = self.path.startswith('/art/')
+            data = server.art_data if art else server.data
+            if server.art_slow_headers if art else server.slow_headers:
                 server.release.wait(3)
-            self.send_response(server.status)
+            self.send_response(server.art_status if art else server.status)
             self.send_header('Connection', 'close')
             if server.declare_length:
                 self.send_header('Content-Length', str(len(data)))
             self.end_headers()
-            if server.slow_body:
+            if server.art_slow_body if art else server.slow_body:
                 server.release.wait(3)
             self.wfile.write(data)
         except (BrokenPipeError, ConnectionResetError):
@@ -68,6 +70,9 @@ def metadata_server():
     server.status = 200
     server.requests = []
     server.data = payload()
+    server.art_data = b''
+    server.art_status = 200
+    server.art_slow_headers = server.art_slow_body = False
     server.active = 0
     server.slow_headers = server.slow_body = False
     server.declare_length = True
@@ -91,14 +96,14 @@ class NrjParserTests(unittest.TestCase):
         self.assertEqual(nrj.broadcast_id(' 5645 — 5645 '), '5645-5645')
         self.assertIsNone(nrj.broadcast_id('Artist - Real Song'))
         for kind in ('SINGLE', 'SONG'):
-            text, expires = nrj.parse_current(payload(kind=kind), '5645-5645', now)
-            self.assertEqual(text, ("D'or et d'étain", 'VIANNEY'))
+            text, expires, cover = nrj.parse_current(payload(kind=kind), '5645-5645', now)
+            self.assertEqual(text, RadioMetadata("D'or et d'étain", 'VIANNEY'))
             self.assertGreater(expires, now)
         programme = payload(track='nrjaudio_572229-nrjaudio_572229',
                             kind='NRJAUDIODEFAULT', title='HIT LIST NRJ avec Marine',
                             artist='Les 30 Hits à mettre dans votre Playlist !')
         result = nrj.parse_current(programme, 'nrjaudio_572229-nrjaudio_572229', now)
-        self.assertEqual(result[0], ('HIT LIST NRJ avec Marine', ''))
+        self.assertEqual(result[0], RadioMetadata('HIT LIST NRJ avec Marine'))
         self.assertIsNone(nrj.parse_current(
             payload(kind='NRJAUDIODEFAULT', title='NRJ'), '5645-5645', now))
 
@@ -137,7 +142,7 @@ class NrjRequestTests(unittest.TestCase):
             self.assertEqual(server.requests, [])
             self.reader.set_track('5645-5645')
             self.assertTrue(spin(2, lambda: bool(self.values)))
-            self.assertEqual(self.values, [("D'or et d'étain", 'VIANNEY')])
+            self.assertEqual(self.values, [RadioMetadata("D'or et d'étain", 'VIANNEY')])
             for _ in range(5):
                 self.reader.set_track('5645-5645')
             spin(.2)
@@ -147,12 +152,12 @@ class NrjRequestTests(unittest.TestCase):
             self.reader.set_track('222-333')
             self.reader.set_track('123-456')
             self.assertTrue(spin(2, lambda: len(self.values) == 2))
-            self.assertEqual(self.values[-1][0], 'Next Song')
+            self.assertEqual(self.values[-1].title, 'Next Song')
             self.assertEqual(len(server.requests), 2)
             self.assertGreaterEqual(server.requests[1][1]-server.requests[0][1], .12)
             self.reader.close()
             self.assertIsNone(self.reader._session)
-            self.assertEqual((self.reader._timer, self.reader._deadline, self.reader._expiry), (0, 0, 0))
+            self.assertEqual((self.reader._timer, self.reader._request, self.reader._expiry), (0, None, 0))
             self.reader.set_track('999-999')
             spin(.2)
             self.assertEqual(len(server.requests), 2)
@@ -183,7 +188,7 @@ class NrjRequestTests(unittest.TestCase):
                 self.reader.set_track('999-999')
                 spin(.2)
                 self.assertEqual(len(server.requests), 1)
-                self.assertEqual((self.reader._timer, self.reader._deadline, self.reader._expiry), (0, 0, 0))
+                self.assertEqual((self.reader._timer, self.reader._request, self.reader._expiry), (0, None, 0))
 
     def test_unreachable_info_endpoint_is_disabled(self):
         with socket.socket() as port:
@@ -210,7 +215,7 @@ class NrjRequestTests(unittest.TestCase):
                 server.release.set()
                 spin(.25)
                 self.assertEqual(self.values, [])
-                self.assertEqual((self.reader._timer, self.reader._deadline, self.reader._expiry), (0, 0, 0))
+                self.assertEqual((self.reader._timer, self.reader._request, self.reader._expiry), (0, None, 0))
 
     def test_expired_info_clears_without_another_request(self):
         with metadata_server() as server, patch.object(nrj, 'ENDPOINT', server.url):

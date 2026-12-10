@@ -10,6 +10,8 @@ import sys
 import threading
 import time
 import unittest
+import gc
+import weakref
 from unittest.mock import Mock, patch
 
 import test_queue_audio as fixture
@@ -22,6 +24,8 @@ from gnomemusic.radio import RadioStation
 from gnomemusic.radiometadata import RadioMetadata
 from gnomemusic import nrjmetadata as nrj
 from test_nrjmetadata import metadata_server, payload
+from test_radioart import thumbnail
+from gnomemusic import radioart
 from gnomemusic.views.radioview import RadioView
 from gnomemusic.widgets.playertoolbar import PlayerToolbar
 from gnomemusic.widgets.queuepanel import QueuePanel
@@ -383,7 +387,7 @@ class RadioTests(unittest.TestCase):
             self.assertTrue(fixture.spin(8, lambda: reader._last_raw[0] == '987 - 987'))
             self.assertEqual(len(api.requests), 2)
             self.assertIsNone(provider._session)
-            self.assertEqual((provider._timer, provider._deadline, provider._expiry), (0, 0, 0))
+            self.assertEqual((provider._timer, provider._request, provider._expiry), (0, None, 0))
             api.release.set()
             api.slow_body = False
             api.data = payload(track='987-987', title='Recovered')
@@ -425,8 +429,54 @@ class RadioTests(unittest.TestCase):
             self.assertIsNone(self.player.props.radio_metadata)
             self.assertTrue(provider._closed)
             self.assertIsNone(provider._session)
-            self.assertEqual((provider._timer, provider._deadline, provider._expiry), (0, 0, 0))
+            self.assertEqual((provider._timer, provider._request, provider._expiry), (0, None, 0))
             self.assertEqual(len(api.requests), 1)
+
+    def test_radio_cover_is_shared_and_failure_keeps_text_and_audio(self):
+        self.station = RadioStation('nrj_france', 'NRJ France',
+                                    self.station.url.replace('/live', '/icy'))
+        self.server.metadata = b"StreamTitle='5645 - 5645';"
+        toolbar = PlayerToolbar()
+        toolbar.props.player = self.player
+        toolbar.setup_song_controls(self.app)
+        with metadata_server() as api, \
+                patch('gnomemusic.radiometadata.NRJ_FRANCE', self.station), \
+                patch('gnomemusic.views.radioview.NRJ_FRANCE', self.station), \
+                patch.object(nrj, 'ENDPOINT', api.url), \
+                patch.object(nrj, 'SETTLE_MS', 10), \
+                patch.object(nrj, 'MIN_INTERVAL', .1), \
+                patch.object(radioart, 'BASE_URL', api.url.rsplit('/', 1)[0] + '/art/'):
+            api.data = payload(cov='cover.jpg')
+            api.art_data = thumbnail()
+            view = RadioView(self.app)
+            queue = self.player.queue_songs()
+            self.player.set_volume(.25)
+            self.start_radio()
+            self.assertTrue(fixture.spin(3, lambda: self.player.props.radio_metadata and self.player.props.radio_metadata.cover))
+            cover = self.player.props.radio_metadata.cover
+            self.assertIs(toolbar._cover_image.props.paintable, cover)
+            self.assertIs(view._cover.props.paintable, cover)
+            weak = weakref.ref(cover)
+            del cover
+            # A missing image on the next song leaves its text and audio intact.
+            api.art_status = 404
+            api.data = payload(track='123-456', title='Next song', cov='missing.jpg')
+            self.server.metadata = b"StreamTitle='123 - 456';"
+            self.assertTrue(fixture.spin(8, lambda: len(api.requests) == 4))
+            fixture.spin(.1)
+            self.assertEqual(self.player.props.radio_metadata, RadioMetadata('Next song', 'VIANNEY'))
+            self.assertEqual(toolbar._title_label.props.label, 'Next song')
+            self.assertEqual(toolbar._cover_image.props.icon_name, 'music-radio-symbolic')
+            self.assertEqual(view._cover.props.icon_name, 'music-radio-symbolic')
+            self.assertEqual(self.player.props.state, Playback.PLAYING)
+            self.assertEqual(self.server.requests, ['/icy'])
+            self.assertEqual(self.player.queue_songs(), queue)
+            self.assertAlmostEqual(self.player._gst_player._active._player.props.volume, .25)
+            gc.collect()
+            self.assertIsNone(weak())
+            self.player.stop()
+            self.assert_disconnected()
+            self.assertIsNone(self.player.props.radio_metadata)
 
     def test_offline_connection_failure_preserves_local_music(self):
         self.start_music()

@@ -263,6 +263,12 @@ class PlayerToolbar(Gtk.ActionBar):
             self._artist_label.props.label = subtitle
             self._tooltip.props.title = title
             self._tooltip.props.subtitle = subtitle
+            if metadata and metadata.cover:
+                self._cover_image.set_from_paintable(metadata.cover)
+                self._cover_image.props.pixel_size = ArtSize.SMALL.width
+            else:
+                self._cover_image.set_from_icon_name('music-radio-symbolic')
+                self._cover_image.props.pixel_size = 36
 
     @Gtk.Template.Callback()
     def _on_tooltip_query(self, widget, x, y, kb, tooltip, data=None):

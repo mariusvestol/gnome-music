@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later WITH GStreamer-exception-2008
 """Small, optional NRJ lookups driven by IDs in the existing audio stream.
 
-Owned exclusively by radiometadata. No player references, polling, artwork,
-disk cache or helper processes. Any request failure disables this provider
+Owned exclusively by radiometadata. No player references, polling,
+disk cache or helper processes. An info request failure disables this provider
 until a new listening session. close() cancels all work and releases HTTP.
 """
 
+from dataclasses import replace
 import json
 import logging
 import re
@@ -13,7 +14,10 @@ import time
 
 import gi
 gi.require_version('Soup', '3.0')
-from gi.repository import Gio, GLib, Soup
+from gi.repository import GLib, Soup
+
+from gnomemusic.radiohttp import BoundedRequest
+from gnomemusic.radiometadata import radio_metadata
 
 ENDPOINT = ('https://players.nrjaudio.fm/wr_api/live/fr?ver=2&fmt=json'
             '&act=get_cur&id_wr=158&cp=utf8')
@@ -69,7 +73,8 @@ no extra label. Unknown types and mismatches fall back to the station name.
             artist = ''
         elif kind not in ('SINGLE', 'SONG'):
             return None
-        return (title[:512], artist[:512]), expires
+        metadata = radio_metadata(title, artist)
+        return (metadata, expires, item.get('cov')) if metadata else None
     return None
 
 
@@ -77,12 +82,12 @@ class NrjMetadata:
     def __init__(self, publish):
         self._publish = publish
         self._session = None
-        self._cancel = None
-        self._stream = None
-        self._body = bytearray()
+        self._request = None
+        self._art = None
+        self._current = None
         self._track = None
         self._last_request = 0.
-        self._timer = self._deadline = self._expiry = 0
+        self._timer = self._expiry = 0
         self._closed = self._failed = False
 
     def _remove_timer(self, name):
@@ -92,15 +97,15 @@ class NrjMetadata:
             GLib.source_remove(source)
 
     def _cancel_work(self):
-        for name in ('_timer', '_deadline', '_expiry'):
+        for name in ('_timer', '_expiry'):
             self._remove_timer(name)
-        cancel, self._cancel = self._cancel, None
-        if cancel:
-            cancel.cancel()
-        if self._stream:
-            self._stream.close_async(GLib.PRIORITY_DEFAULT, None, None)
-            self._stream = None
-        self._body.clear()
+        if self._request:
+            self._request.close()
+            self._request = None
+        if self._art:
+            self._art.close()
+            self._art = None
+        self._current = None
 
     def close(self):
         self._closed = True
@@ -130,11 +135,6 @@ class NrjMetadata:
         if not self._closed:
             self._publish(None)
 
-    def _timed_out(self):
-        self._deadline = 0
-        self._fail('request timed out; disabled until next radio start')
-        return GLib.SOURCE_REMOVE
-
     def _fetch(self):
         self._timer = 0
         self._last_request = time.monotonic()
@@ -143,65 +143,56 @@ class NrjMetadata:
                 self._session = Soup.Session(
                     timeout=4, idle_timeout=5, max_conns=1,
                     user_agent='Music/1.0')
-            message = Soup.Message.new('GET', ENDPOINT)
-            message.set_flags(Soup.MessageFlags.NO_REDIRECT)
-            message.get_request_headers().append('Accept', 'application/json')
-            self._cancel = Gio.Cancellable()
-            self._deadline = GLib.timeout_add(DEADLINE_MS, self._timed_out)
-            self._session.send_async(
-                message, GLib.PRIORITY_DEFAULT, self._cancel,
-                self._on_response, (self._cancel, message))
+            self._request = BoundedRequest(
+                self._session, ENDPOINT, MAX_BYTES, DEADLINE_MS,
+                self._on_response)
+            self._request.start()
         except (GLib.Error, ValueError, RuntimeError) as error:
             self._fail(error)
         return GLib.SOURCE_REMOVE
 
-    def _on_response(self, session, result, request):
-        cancel, message = request
+    def _on_response(self, body, error):
+        self._request = None
+        if error:
+            self._fail(error)
+            return
         try:
-            stream = session.send_finish(result)
-            if cancel is not self._cancel:
-                stream.close_async(GLib.PRIORITY_DEFAULT, None, None)
-                return
-            self._stream = stream
-            if message.get_status() != 200:
-                raise ValueError(f'HTTP {message.get_status()}')
-            if message.get_response_headers().get_content_length() > MAX_BYTES:
-                raise ValueError('Metadata response too large')
-            self._read(cancel)
-        except (GLib.Error, ValueError) as error:
-            if cancel is self._cancel:
-                self._fail(error)
-
-    def _read(self, cancel):
-        self._stream.read_bytes_async(
-            min(4096, MAX_BYTES + 1 - len(self._body)),
-            GLib.PRIORITY_DEFAULT, cancel, self._on_read, cancel)
-
-    def _on_read(self, stream, result, cancel):
-        try:
-            chunk = stream.read_bytes_finish(result).get_data()
-            if cancel is not self._cancel:
-                return
-            self._body.extend(chunk)
-            if len(self._body) > MAX_BYTES:
-                raise ValueError('Metadata response too large')
-            if chunk:
-                self._read(cancel)
-                return
-            current = parse_current(self._body, self._track, time.time())
+            current = parse_current(body, self._track, time.time())
             self._cancel_work()
             if current:
-                text, expires = current
+                metadata, expires, cover = current
+                self._current = metadata
                 self._expiry = GLib.timeout_add(
                     max(1, int(1000 * (expires - time.time()))), self._expire)
-                self._publish(text)
+                self._publish(metadata)
+                # Text is ready before this optional request starts. Both
+                # requests reuse one session, including its HTTPS connection.
+                if cover and not self._closed and self._current is metadata:
+                    from gnomemusic import radioart
+                    url = radioart.cover_url(cover)
+                    if radioart.ENABLED and url:
+                        self._load_cover(url, radioart.RadioArt)
             else:
                 self._publish(None)
         except (GLib.Error, ValueError, UnicodeError, RecursionError) as error:
-            if cancel is self._cancel:
-                self._fail(error)
+            self._fail(error)
+
+    def _load_cover(self, url, loader):
+        try:
+            self._art = loader(self._session, url, self._on_cover)
+            self._art.start()
+        except (GLib.Error, ValueError, RuntimeError):
+            if self._art:
+                self._art.close()
+                self._art = None
+
+    def _on_cover(self, texture):
+        if self._current is not None and not self._closed:
+            self._current = replace(self._current, cover=texture)
+            self._publish(self._current)
 
     def _expire(self):
         self._expiry = 0
+        self._cancel_work()
         self._publish(None)
         return GLib.SOURCE_REMOVE

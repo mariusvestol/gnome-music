@@ -8,6 +8,8 @@ Only attach() and the returned reader's close() are used by the transport.
 from dataclasses import dataclass
 import re
 
+import gi
+gi.require_version('Gst', '1.0')
 from gi.repository import Gst
 
 from gnomemusic.radio import NRJ_FRANCE
@@ -19,6 +21,7 @@ ENABLED = True
 class RadioMetadata:
     title: str
     artist: str = ''
+    cover: object = None
 
     @property
     def display(self):
@@ -73,9 +76,9 @@ class _MetadataReader:
             self._lookup = None
         self._last_raw = self._publish = None
 
-    def _on_lookup(self, text):
+    def _on_lookup(self, metadata):
         if self._handler:
-            self._publish(radio_metadata(*text) if text else None)
+            self._publish(metadata)
 
     def _on_tag(self, bus, message):
         if not self._handler:

@@ -28,9 +28,10 @@ class RadioView(Adw.Bin):
         group = Adw.PreferencesGroup()
         self._station_row = Adw.ActionRow(
             title=NRJ_FRANCE.name, use_markup=False, subtitle_lines=2)
-        self._station_row.add_prefix(Gtk.Image(
+        self._cover = Gtk.Image(
             icon_name='music-radio-symbolic', pixel_size=32,
-            margin_start=8, margin_end=8))
+            margin_start=8, margin_end=8)
+        self._station_row.add_prefix(self._cover)
         self._play_button = Gtk.Button(
             valign=Gtk.Align.CENTER, css_classes=['suggested-action', 'pill'])
         self._play_button.connect('clicked', self._toggle)
@@ -68,6 +69,12 @@ class RadioView(Adw.Bin):
         metadata = self._player.props.radio_metadata
         if selected and metadata:
             subtitle += ' · ' + metadata.display
+        if selected and metadata and metadata.cover:
+            self._cover.set_from_paintable(metadata.cover)
+            self._cover.props.pixel_size = 48
+        else:
+            self._cover.set_from_icon_name('music-radio-symbolic')
+            self._cover.props.pixel_size = 32
         self._station_row.props.subtitle = subtitle
         self._resume_button.props.visible = (
             self._player.props.radio_mode
