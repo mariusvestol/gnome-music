@@ -190,7 +190,16 @@ Use the chapter chooser to jump between chapters, the player bar to seek,
 and the skip buttons to move 15 seconds. Scrolling through the text manually
 pauses automatic scrolling; **Follow Playback** brings you back. Text uses
 Music's current accent, adjusted for readability, with separate light/dark
-settings. The current passage is emphasized.
+settings. Larger text fades between nearby passages, with smooth following
+for short advances and direct jumps to distant passages. Hover emphasizes
+the words without a background block. System animation preferences are
+respected; scrolling manually cancels the current movement.
+
+Books use GStreamer's accurate seeking for resume, chapters and the seek bar.
+Approximate MP3 seeking can play the wrong audio while reporting the requested
+time, even in a constant-bitrate file with a coarse Xing/Info table. The first
+long jump may briefly build a native frame index; subsequent jumps reuse it.
+No MP3 conversion, timestamp changes or additional background process is needed.
 
 Position is saved locally on pause, seek, switching sources and normal exit,
 and at most every 15 seconds during continuous playback. A crash may lose

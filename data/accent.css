@@ -83,6 +83,32 @@ link:visited {
   color: @accent_color;
 }
 
+/* Read-along emphasizes words, including under fixed-color custom themes.
+ * Constant font weight and padding avoid reflow at every passage change. */
+.audiobook-reader,
+.audiobook-reader > row,
+.audiobook-reader > row:hover,
+.audiobook-reader > row:active,
+.audiobook-reader > row:selected {
+  background: transparent;
+  box-shadow: none;
+}
+.audiobook-reader > row { border-radius: 12px; }
+.audiobook-reader .audiobook-text {
+  font-size: 26px;
+  font-weight: 700;
+  color: alpha(@accent_color, 0.55);
+  transition: color 240ms ease;
+}
+.audiobook-reader .near-passage {
+  color: alpha(@accent_color, 0.78);
+}
+.audiobook-reader .current-passage,
+.audiobook-reader > row:hover .audiobook-text,
+.audiobook-reader > row:focus-visible .audiobook-text {
+  color: @accent_color;
+}
+
 /* Home cards follow the saved accent and the active color scheme. */
 .home-playlist {
   padding: 14px;

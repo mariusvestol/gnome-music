@@ -1,9 +1,11 @@
 """Audiobooks use local MP3 fixtures, temporary catalogs and silent output."""
 import gc
+from array import array
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -11,7 +13,7 @@ from unittest.mock import Mock, patch
 import weakref
 
 import test_queue_audio as fixture
-from gi.repository import Gtk
+from gi.repository import Adw, Gst, Gtk
 
 from gnomemusic.audiobooks import (
     BookLibrary, check_audio_match, load_transcript, prepare_import, read_json)
@@ -230,6 +232,61 @@ class AudiobookPlaybackTests(unittest.TestCase):
         self.assertEqual(self.player.queue_songs()[:len(queue)], queue)
         self.assertIsNone(self.player.props.audiobook)
         self.assertFalse(self.player._gst_player._sequential)
+        self.assertFalse(self.player._gst_player._active._accurate_seek)
+
+    def test_mp3_seek_audio_matches_time_after_resume_and_repeated_jumps(self):
+        # A chirp encodes time in its frequency: f(t) = 100 + 2*t Hz.
+        # Check decoded samples, not position queries: an approximate MP3
+        # seek can report the requested time while playing different audio.
+        path = Path(self.state.name) / 'chirp.mp3'
+        subprocess.run([
+            'ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i',
+            'aevalsrc=0.3*sin(2*PI*(100*t+t*t)):s=44100:d=300',
+            '-ac', '1', '-codec:a', 'libmp3lame', '-b:a', '64k',
+            str(path)], check=True)
+        book, _ = prepare_import(path)
+        self.player.audiobooks.library.add(book)
+        sink = Gst.ElementFactory.make('appsink')
+        sink.props.caps = Gst.Caps.from_string(
+            'audio/x-raw,format=S16LE,rate=8000,channels=1,layout=interleaved')
+        sink.props.sync = False
+        sink.props.max_buffers = 2
+        self.player._gst_player._active._player.props.audio_sink = sink
+        completed = []
+        self.player.connect('seek-finished', lambda *args: completed.append(True))
+        for index, target in enumerate((211.25, 73.7, 290.4)):
+            with self.subTest(target=target):
+                completed.clear()
+                if index == 0:
+                    book.position = target
+                    self.player.play_audiobook(book)
+                else:
+                    self.player.set_position(target)
+                self.assertTrue(fixture.spin(3, lambda: bool(completed)))
+                samples = array('h')
+                first_pts = None
+                while len(samples) < 8000:
+                    sample = sink.emit('try-pull-sample', Gst.SECOND)
+                    self.assertIsNotNone(sample)
+                    buffer = sample.get_buffer()
+                    if first_pts is None:
+                        first_pts = buffer.pts / Gst.SECOND
+                    samples.frombytes(buffer.extract_dup(0, buffer.get_size()))
+                if sys.byteorder != 'little':
+                    samples.byteswap()
+                samples = samples[:8000]
+                crossings = [
+                    n - a / (b - a)
+                    for n, (a, b) in enumerate(zip(samples, samples[1:]))
+                    if a < 0 <= b]
+                self.assertGreater(len(crossings), 100)
+                frequency = ((len(crossings) - 1) * 8000
+                             / (crossings[-1] - crossings[0]))
+                midpoint = (crossings[-1] + crossings[0]) / (2 * 8000)
+                decoded_time = (frequency - 100) / 2 - midpoint
+                self.assertAlmostEqual(first_pts, target, delta=.03)
+                # Allow encoder delay / one MP3 frame, not seconds of drift.
+                self.assertAlmostEqual(decoded_time, target, delta=.08)
 
     def test_eos_ignores_music_repeat_and_never_starts_queue(self):
         self.player.props.repeat_mode = RepeatMode.ALL
@@ -364,6 +421,58 @@ class AudiobookPlaybackTests(unittest.TestCase):
             self.assertLess(len(view._rows), 250)
             view._back()
             self.assertIsNone(view._transcript)
+        finally:
+            host.destroy()
+
+    def test_reader_centers_wrapped_rows_after_long_jumps_and_cancels_motion(self):
+        data = document('', 9840)
+        for index, segment in enumerate(data['segments']):
+            segment['text'] *= 1 + index % 5
+        path = Path(self.state.name) / 'wrapped.json'
+        path.write_text(json.dumps(data))
+        self.book.transcript = str(path)
+        view = AudiobooksView(self.app)
+        host = Gtk.Window(child=view, default_width=600, default_height=650)
+        try:
+            host.present()
+            view.open_book(self.book)
+            self.assertTrue(fixture.spin(3, lambda: view._transcript is not None))
+            scroll = view._reader_scroll
+            for index in (4000, 9000, 20):
+                self.book.position = data['segments'][index]['start']
+                view._update_position()
+                self.assertTrue(fixture.spin(2, lambda: scroll._settle_tick == 0))
+                fixture.spin(.05)
+                self.assertEqual(view._active, index)
+                self.assertIn(index, view._rows)
+                self.assertAlmostEqual(scroll._adjustment.get_value(),
+                                       scroll._target(index), delta=4)
+                self.assertEqual(scroll._settle_tick, 0)
+                self.assertLess(len(view._rows), 250)
+            settings = Gtk.Settings.get_default()
+            previous = settings.props.gtk_enable_animations
+            try:
+                settings.props.gtk_enable_animations = True
+                scroll.scroll_to(21, animate=True)
+                fixture.spin(.05)
+                self.assertEqual(scroll._animation.get_state(),
+                                 Adw.AnimationState.PLAYING)
+                view._manual_scroll()
+                stopped = scroll._adjustment.get_value()
+                fixture.spin(.4)
+                self.assertAlmostEqual(scroll._adjustment.get_value(), stopped)
+                settings.props.gtk_enable_animations = False
+                scroll.scroll_to(22, animate=True)
+                fixture.spin(.05)
+                self.assertAlmostEqual(scroll._adjustment.get_value(),
+                                       scroll._target(22), delta=4)
+            finally:
+                settings.props.gtk_enable_animations = previous
+            scroll.scroll_to(6000)
+            host.set_visible(False)
+            self.assertEqual(scroll._settle_tick, 0)
+            self.assertNotEqual(scroll._animation.get_state(),
+                                Adw.AnimationState.PLAYING)
         finally:
             host.destroy()
 

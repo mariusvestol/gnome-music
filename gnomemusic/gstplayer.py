@@ -76,6 +76,7 @@ class GstPlayer(GObject.GObject):
         self._known_duration = False
         self._log = application.props.log
         self._seek = False
+        self._accurate_seek = False
         self._tick = 0
         self._radio = False
         self._radio_metadata_reader = None
@@ -231,6 +232,10 @@ class GstPlayer(GObject.GObject):
 
     def seek_when_ready(self, seconds):
         self._resume_position = seconds if seconds > 0 else None
+
+    def set_accurate_seek(self, enabled):
+        """Books need decoded audio to match transcript timestamps."""
+        self._accurate_seek = enabled
 
     def _emit_for_generation(self, generation, signal, *args):
         # Streaming-thread callbacks may already be queued when Stop runs.
@@ -465,8 +470,13 @@ class GstPlayer(GObject.GObject):
 
         :param float seconds: Position in seconds to seek
         """
+        # MP3's coarse Xing/Info table can put the *audio* minutes away in
+        # a long book even while position queries report the requested time.
+        # ACCURATE lets the native parser build/reuse its frame index.
+        flags = (Gst.SeekFlags.ACCURATE if self._accurate_seek
+                 else Gst.SeekFlags.KEY_UNIT)
         self._seek = self._player.seek_simple(
-            Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.KEY_UNIT,
+            Gst.Format.TIME, Gst.SeekFlags.FLUSH | flags,
             int(seconds * Gst.SECOND))
 
     def _start_plugin_installation(

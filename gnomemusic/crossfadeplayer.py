@@ -178,6 +178,7 @@ class CrossfadePlayer(GObject.GObject):
         """Single-file books have no crossfade/preload loop or second deck."""
         self.cancel_transition()
         self._sequential = enabled
+        self._active.set_accurate_seek(enabled)
         if self._timer:
             GLib.source_remove(self._timer)
             self._timer = 0

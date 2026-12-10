@@ -10,6 +10,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 from gnomemusic.audiobooks import (
     check_audio_match, format_time, load_transcript, prepare_import)
 from gnomemusic.gstplayer import Playback
+from gnomemusic.widgets.readerscroll import ReaderScroll
 
 
 class TextEntry(GObject.GObject):
@@ -182,6 +183,9 @@ class AudiobooksView(Adw.Bin):
         self._text.connect('activate', self._activate_text)
         scrolled = Gtk.ScrolledWindow(
             hscrollbar_policy=Gtk.PolicyType.NEVER, child=self._text)
+        self._reader_scroll = ReaderScroll(self._text, scrolled, self._rows)
+        self._text_attributes = Pango.AttrList()
+        self._text_attributes.insert(Pango.attr_line_height_new(1.28))
         # Manual browsing suspends automatic scrolling, not highlighting.
         scroll = Gtk.EventControllerScroll(
             flags=Gtk.EventControllerScrollFlags.VERTICAL,
@@ -394,6 +398,7 @@ class AudiobooksView(Adw.Bin):
         item.props.child = Gtk.Label(
             wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, xalign=0,
             margin_start=20, margin_end=20, margin_top=12, margin_bottom=12,
+            attributes=self._text_attributes,
             css_classes=['audiobook-text'])
 
     def _bind_text(self, factory, item):
@@ -411,6 +416,10 @@ class AudiobooksView(Adw.Bin):
             label.add_css_class('current-passage')
         else:
             label.remove_css_class('current-passage')
+        if self._active >= 0 and abs(index - self._active) == 1:
+            label.add_css_class('near-passage')
+        else:
+            label.remove_css_class('near-passage')
 
     def _activate_text(self, view, index):
         if self._transcript and index < len(self._transcript.segments):
@@ -455,11 +464,13 @@ class AudiobooksView(Adw.Bin):
 
     def _follow_changed(self, *args):
         if self._follow.props.active:
-            self._scroll_to_active()
+            self._scroll_to_active(animate=True)
+        else:
+            self._reader_scroll.cancel()
 
-    def _scroll_to_active(self):
+    def _scroll_to_active(self, animate=False):
         if self._active >= 0 and self.get_mapped():
-            self._text.scroll_to(self._active, Gtk.ListScrollFlags.NONE, None)
+            self._reader_scroll.scroll_to(self._active, animate)
 
     def _refresh(self, *args):
         if not self.get_mapped() or not self._built:
@@ -513,11 +524,14 @@ class AudiobooksView(Adw.Bin):
         index = self._transcript.segment_at(position)
         if index != self._active:
             previous, self._active = self._active, index
-            for row in (previous, index):
+            for row in {previous - 1, previous, previous + 1,
+                        index - 1, index, index + 1}:
                 if row in self._rows:
                     self._style_row(row, self._rows[row])
             if self._follow.props.active:
-                self._scroll_to_active()
+                self._scroll_to_active(
+                    animate=active and previous >= 0
+                    and abs(index - previous) <= 2)
         chapter = self._transcript.chapter_at(position)
         if chapter != self._chapter:
             self._chapter = chapter
@@ -536,6 +550,7 @@ class AudiobooksView(Adw.Bin):
             return
         self._cancel_job()
         self._stop_timer()
+        self._reader_scroll.cancel()
         self._text.props.model = None
         if self._selection:
             self._selection.props.model = None
