@@ -33,7 +33,7 @@ gi.require_version('Gst', '1.0')
 gi.require_version('GstPbutils', '1.0')
 from gi.repository import Gtk, Gio, GLib, GObject, Gst, GstPbutils
 
-from gnomemusic.radio import radio_metadata
+from gnomemusic.radiometadata import attach as attach_radio_metadata
 
 if typing.TYPE_CHECKING:
     from gnomemusic.application import Application
@@ -78,8 +78,7 @@ class GstPlayer(GObject.GObject):
         self._seek = False
         self._tick = 0
         self._radio = False
-        self._radio_tag_handler = None
-        self._radio_raw_tags = None
+        self._radio_metadata_reader = None
         self._radio_playing = False
         self._buffering = False
         self._is_live = False
@@ -207,39 +206,16 @@ class GstPlayer(GObject.GObject):
     def set_radio_mode(self, enabled):
         """Configure the existing deck while stopped, without opening a URI."""
         self._radio = enabled
-        if enabled and self._radio_tag_handler is None:
-            self._radio_tag_handler = self._bus.connect(
-                'message::tag', self._on_radio_tag)
-        elif not enabled and self._radio_tag_handler is not None:
-            self._bus.disconnect(self._radio_tag_handler)
-            self._radio_tag_handler = None
         self._player.props.buffer_size = 256 * 1024 if enabled else -1
         self._player.props.buffer_duration = 4 * Gst.SECOND if enabled else -1
         self.props.duration = -1.
 
-    def _on_radio_tag(self, bus, message):
-        # Bus messages run on the GTK main loop; NULL flushes them on Stop.
-        if not self._radio or not self._radio_playing:
-            return
-        tags = message.parse_tag()
-        if not tags.get_tag_size(Gst.TAG_TITLE):
-            # An empty ICY title removes TITLE from the merged audio tags.
-            # Station headers and unrelated tag lists do not clear it.
-            if (tags.get_scope() != Gst.TagScope.STREAM
-                    or not tags.get_tag_size(Gst.TAG_AUDIO_CODEC)):
-                return
-        _, title = tags.get_string(Gst.TAG_TITLE)
-        _, artist = tags.get_string(Gst.TAG_ARTIST)
-        raw = ((title or '')[:512], (artist or '')[:512])
-        # Codec/bitrate messages can repeat the same title many times.
-        if raw != self._radio_raw_tags:
-            self._radio_raw_tags = raw
-            self.emit('radio-metadata', radio_metadata(*raw))
-
     def _on_source_setup(self, player, source):
         if self._radio:
             for name, value in (('timeout', 10), ('retries', 0),
-                                ('keep-alive', False), ('iradio-mode', True)):
+                                ('keep-alive', False),
+                                ('iradio-mode', bool(
+                                    self._radio_metadata_reader))):
                 if source.find_property(name):
                     source.set_property(name, value)
 
@@ -394,7 +370,9 @@ class GstPlayer(GObject.GObject):
             self._player.set_state(Gst.State.PAUSED)
         if state == Playback.STOPPED:
             self._generation += 1
-            self._radio_raw_tags = None
+            if self._radio_metadata_reader is not None:
+                self._radio_metadata_reader.close()
+                self._radio_metadata_reader = None
             self._radio_playing = False
             self._buffering = False
             self._is_live = False
@@ -415,6 +393,10 @@ class GstPlayer(GObject.GObject):
             self._player.set_state(Gst.State.READY)
         if state == Playback.PLAYING:
             if self._radio:
+                if self._radio_metadata_reader is None:
+                    self._radio_metadata_reader = attach_radio_metadata(
+                        self._bus,
+                        lambda metadata: self.emit('radio-metadata', metadata))
                 self._radio_playing = True
                 self._state = Playback.LOADING
                 self.notify('state')

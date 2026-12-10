@@ -115,6 +115,14 @@ the radio tests use ffmpeg and a local HTTP fixture, not public stations):
 The GTK tests need a display; an Xvfb display can be used in headless setups.
 No music files or saved playlists are changed by the tests.
 
+Radio song information is an optional module: `gnomemusic/radiometadata.py`.
+Set its `ENABLED` constant to `False` and reopen Music to disable it, including
+the metadata request header and event listener. Radio audio, volume and local
+music remain available. The reader is created only when radio playback starts
+and detached on Stop; the views simply fall back to the station name when
+`Player.radio_metadata` is empty. Parsing and filtering live entirely in this
+module, separate from station definitions, the playback queue and audio logic.
+
 Artwork is decoded at the size used by the view, including the display's
 HiDPI scale, and the shared texture cache is limited to 64 MiB. At most four
 images decode simultaneously. Removed covers, song rows and album views

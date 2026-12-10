@@ -18,7 +18,8 @@ from gi.repository import GLib, Gst, Gtk
 from gnomemusic.gstplayer import Playback
 from gnomemusic.mpris import MPRIS
 from gnomemusic.player import RepeatMode
-from gnomemusic.radio import RadioMetadata, RadioStation
+from gnomemusic.radio import RadioStation
+from gnomemusic.radiometadata import RadioMetadata
 from gnomemusic.views.radioview import RadioView
 from gnomemusic.widgets.playertoolbar import PlayerToolbar
 from gnomemusic.widgets.queuepanel import QueuePanel
@@ -306,8 +307,10 @@ class RadioTests(unittest.TestCase):
             self.assertEqual(toolbar._title_label.props.label, self.station.name)
             self.server.metadata = b"StreamTitle='Another song';"
             self.assertTrue(fixture.spin(8, lambda: self.player.props.radio_metadata is not None))
-            self.server.metadata = b"StreamTitle='5624 - 5624';"
+            self.server.metadata = b"StreamTitle='nrjaudio_703757 - nrjaudio_703757';"
             self.assertTrue(fixture.spin(8, lambda: self.player.props.radio_metadata is None))
+            self.assertEqual(toolbar._title_label.props.label, self.station.name)
+            self.assertEqual(mpris._get_metadata()['xesam:title'].unpack(), self.station.name)
             self.assertEqual(self.player.queue_songs(), queue)
             self.assertEqual(self.server.requests, ['/icy'])
             self.assertEqual(self.server.headers_received[0].get('icy-metadata'), '1')
@@ -332,7 +335,7 @@ class RadioTests(unittest.TestCase):
         self.player.resume_music()
         self.assertTrue(fixture.spin(2, lambda: self.player.props.state == Playback.PLAYING))
         self.assertFalse(self.player.props.radio_mode)
-        self.assertIsNone(self.player._gst_player._active._radio_tag_handler)
+        self.assertIsNone(self.player._gst_player._active._radio_metadata_reader)
         self.assertIsNone(self.player.props.radio_metadata)
 
     def test_offline_connection_failure_preserves_local_music(self):
@@ -363,29 +366,54 @@ class RadioTests(unittest.TestCase):
     def test_late_tags_are_ignored_after_stop_and_during_local_playback(self):
         self.start_radio()
         active = self.player._gst_player._active
+        reader = active._radio_metadata_reader
         tags = Gst.TagList.new_empty()
         tags.add_value(Gst.TagMergeMode.REPLACE, Gst.TAG_TITLE, 'Song\nTitle')
         tags.add_value(Gst.TagMergeMode.REPLACE, Gst.TAG_ARTIST, 'Artist')
         message = Gst.Message.new_tag(active._player, tags)
-        active._on_radio_tag(active._bus, message)
+        reader._on_tag(active._bus, message)
         self.assertEqual(self.player.props.radio_metadata, RadioMetadata('Song Title', 'Artist'))
         unrelated = Gst.TagList.new_empty()
         unrelated.add_value(Gst.TagMergeMode.REPLACE, Gst.TAG_ORGANIZATION, 'Station')
-        active._on_radio_tag(active._bus, Gst.Message.new_tag(active._player, unrelated))
+        reader._on_tag(active._bus, Gst.Message.new_tag(active._player, unrelated))
         self.assertEqual(self.player.props.radio_metadata, RadioMetadata('Song Title', 'Artist'))
         oversized = Gst.TagList.new_empty()
         oversized.add_value(Gst.TagMergeMode.REPLACE, Gst.TAG_TITLE, 'Long title ' * 400)
-        active._on_radio_tag(active._bus, Gst.Message.new_tag(active._player, oversized))
+        reader._on_tag(active._bus, Gst.Message.new_tag(active._player, oversized))
         self.assertLessEqual(len(self.player.props.radio_metadata.title), 512)
         self.player.stop()
         self.assertIsNone(self.player.props.radio_metadata)
-        active._on_radio_tag(active._bus, message)
+        self.assertIsNone(active._radio_metadata_reader)
+        reader._on_tag(active._bus, message)
         self.assertIsNone(self.player.props.radio_metadata)
         self.player.play_queue_position(0)
         self.assertTrue(fixture.spin(2, lambda: self.player.props.state == Playback.PLAYING))
-        active._on_radio_tag(active._bus, message)
+        reader._on_tag(active._bus, message)
         self.assertIsNone(self.player.props.radio_metadata)
         self.assertEqual(self.player.props.current_song.props.title, 'Song 0')
+
+    def test_metadata_can_be_disabled_without_disabling_radio(self):
+        toolbar = PlayerToolbar()
+        toolbar.props.player = self.player
+        with patch('gnomemusic.radiometadata.ENABLED', False):
+            self.start_music()
+            queue = self.player.queue_songs()
+            self.start_radio()
+            active = self.player._gst_player._active
+            self.assertIsNone(active._radio_metadata_reader)
+            self.assertFalse(active._player.props.source.props.iradio_mode)
+            self.player.set_volume(.25)
+            self.assertAlmostEqual(active._player.props.volume, .25)
+            self.assertNotIn('icy-metadata', self.server.headers_received[0])
+            self.assertIsNone(self.player.props.radio_metadata)
+            self.assertEqual(toolbar._title_label.props.label, self.station.name)
+            self.player.stop()
+            self.assert_disconnected()
+            self.player.resume_music()
+            self.assertTrue(fixture.spin(2, lambda: self.player.props.state == Playback.PLAYING))
+            self.assertEqual(self.player.queue_songs(), queue)
+            self.assertIsNone(active._radio_metadata_reader)
+            self.assertAlmostEqual(active._player.props.volume, .25)
 
     def test_media_pause_disconnects_play_reconnects_and_close_stops(self):
         self.start_radio()
