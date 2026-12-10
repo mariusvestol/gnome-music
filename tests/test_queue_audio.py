@@ -375,6 +375,63 @@ class QueueAudioTests(unittest.TestCase):
         self.assertEqual(deck._rg_child.props.volume, 1.)
         self.assertFalse(deck._limiter.props.enabled)
 
+    def test_playing_before_clock_announcement_still_starts_ticks(self):
+        deck = self.player._gst_player._active
+        ticks = []
+        deck.connect('clock-tick', lambda *args: ticks.append(args[-1]))
+        # This ordering occurs during rapid MP3 track changes. The PLAYING
+        # message must remain safe even before NEW_CLOCK reaches the UI thread.
+        deck._on_state_changed(None, Gst.Message.new_state_changed(
+            deck._player, Gst.State.PAUSED, Gst.State.PLAYING,
+            Gst.State.VOID_PENDING))
+        self.assertEqual(deck.props.state, Playback.PLAYING)
+        self.assertEqual(ticks, [])
+        deck._on_new_clock(None, Gst.Message.new_new_clock(
+            deck._player, Gst.SystemClock.obtain()))
+        self.assertTrue(spin(1, lambda: bool(ticks)))
+
+    def test_mp3_rapid_switches_and_crossfade_keep_audio_playable(self):
+        if any(Gst.ElementFactory.find(name) is None
+               for name in ('lamemp3enc', 'id3v2mux')):
+            self.skipTest('MP3 encoding plugins are required for this check')
+        path = Path(self.temp.name) / 'switching.mp3'
+        encoder = Gst.parse_launch(
+            'audiotestsrc num-buffers=150 samplesperbuffer=960 ! '
+            'audio/x-raw,rate=48000,channels=2 ! audioconvert ! '
+            'lamemp3enc target=bitrate bitrate=192 ! id3v2mux ! '
+            'filesink name=output')
+        encoder.get_by_name('output').props.location = str(path)
+        try:
+            encoder.set_state(Gst.State.PLAYING)
+            message = encoder.get_bus().timed_pop_filtered(
+                10 * Gst.SECOND, Gst.MessageType.ERROR | Gst.MessageType.EOS)
+            self.assertIsNotNone(message, 'MP3 encoding timed out')
+            self.assertEqual(message.type, Gst.MessageType.EOS)
+        finally:
+            encoder.set_state(Gst.State.NULL)
+        for song in self.songs:
+            song.props.media.set_url(path.as_uri())
+            song.props.url = path.as_uri()
+        audio = self.player._gst_player
+        errors = []
+        for deck in audio._decks:
+            deck.connect('error', lambda *args: errors.append(args))
+        self.app.props.settings.set_double('crossfade-seconds', 1.2)
+        for index in range(40):
+            self.player.play_queue_position(index % 3)
+            spin(.005 + (index % 8) * .005)
+            if index % 5 == 0:
+                self.player.pause()
+                spin(.01)
+                self.player.play()
+        self.player.play_queue_position(0)
+        self.assertTrue(spin(3, lambda: audio._outgoing is not None))
+        self.assertEqual(self.player.props.position, 1)
+        self.player.next()
+        self.assertTrue(spin(2, lambda: self.player.props.state == Playback.PLAYING))
+        self.assertEqual(self.player.props.position, 2)
+        self.assertEqual(errors, [])
+
     def test_equalizer_changes_output_samples(self):
         long_path = Path(self.temp.name) / 'long.wav'
         with wave.open(str(Path(self.temp.name) / '0.wav'), 'rb') as original:

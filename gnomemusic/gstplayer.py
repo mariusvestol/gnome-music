@@ -81,7 +81,13 @@ class GstPlayer(GObject.GObject):
         self._missing_plugin_messages: List[Gst.Message] = []
         self._settings = application.props.settings
 
-        self._player = Gst.ElementFactory.make('playbin3', 'player')
+        # playbin3 in GStreamer 1.24 can abort in reconfigure_output after
+        # an MP3 stream fails to link during a track change. Our two-deck
+        # transport does not need its stream-selection API; use playbin's
+        # independent decode chains instead (including for preloading).
+        self._player = Gst.ElementFactory.make('playbin', 'player')
+        Gst.util_set_object_arg(
+            self._player, 'flags', 'audio+soft-volume+buffering')
         self._bus = self._player.get_bus()
         self._bus.add_signal_watch()
         self._setup_replaygain()
@@ -199,7 +205,9 @@ class GstPlayer(GObject.GObject):
             self.props.duration = duration
 
     def _create_clock_tick(self):
-        if self._clock_id > 0:
+        # A PLAYING message can arrive before the new clock is announced.
+        # _on_new_clock starts the ticks when that clock becomes available.
+        if self._clock_id > 0 or self._clock is None:
             return
 
         self._clock_id = self._clock.new_periodic_id(
@@ -213,7 +221,7 @@ class GstPlayer(GObject.GObject):
             self._clock_id = 0
 
     def _on_new_clock(self, bus, message):
-        self._clock_id = 0
+        self._destroy_clock_tick()
         self._clock = message.parse_new_clock()
         self._create_clock_tick()
 
