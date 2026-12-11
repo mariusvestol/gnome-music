@@ -3,6 +3,9 @@
 
 from collections import defaultdict
 from gettext import gettext as _
+from hashlib import blake2b
+from heapq import nsmallest
+from os import urandom
 import re
 import time
 import unicodedata
@@ -86,6 +89,10 @@ class LibraryBrowse(GObject.Object):
             self._settings.get_value('recently-played').unpack())
         self.genres = Gio.ListStore.new(Genre)
         self.recent_albums = Gio.ListStore.new(CoreAlbum)
+        self.discovery_albums = Gio.ListStore.new(CoreAlbum)
+        # Vary equally unplayed albums between launches, but keep their order
+        # stable during metadata updates and while moving between views.
+        self._discovery_seed = urandom(16)
         self._groups = {
             None: Genre(None, _('All Genres'), self._core.props.songs)}
         self._handlers = []
@@ -141,7 +148,7 @@ class LibraryBrowse(GObject.Object):
 
     def _metadata_changed(self, song, spec):
         if spec.name in ('genres', 'album', 'album-artist', 'artist',
-                         'last-played', 'media'):
+                         'last-played', 'play-count', 'media'):
             self._schedule()
 
     def _song_played(self, *args):
@@ -237,18 +244,45 @@ class LibraryBrowse(GObject.Object):
                 in artist_names])
 
         recent = {}
+        totals = defaultdict(int)
+        heard = defaultdict(int)
+        plays = defaultdict(int)
         for song in songs:
             stamp = self._history.get(song.props.url, 0)
             played = song.props.last_played
             if played is not None:
                 stamp = max(stamp, played.to_unix())
             album = song_albums[id(song)]
+            if album is not None:
+                key = id(album)
+                # Include recent starts before Tracker's play-count threshold,
+                # as well as older history that only has a count or timestamp.
+                count = max(song.props.play_count, int(bool(stamp)))
+                totals[key] += 1
+                heard[key] += int(count > 0)
+                plays[key] += count
             if stamp and album is not None:
                 old = recent.get(id(album), (0, album))
                 recent[id(album)] = (max(stamp, old[0]), album)
         ordered = sorted(
             recent.values(), key=lambda item: item[0], reverse=True)
         sync_store(self.recent_albums, [album for _, album in ordered[:12]])
+
+        def discovery_rank(album):
+            key = id(album)
+            identity = '{}\0{}'.format(
+                normalized(album.props.title), normalized(album.props.artist))
+            tie = blake2b(identity.encode(), key=self._discovery_seed,
+                          digest_size=8).digest()
+            # Compare coverage and plays per available track so a long album
+            # is not penalized just for having more tracks than a single.
+            return heard[key] / totals[key], plays[key] / totals[key], tie
+
+        # Use the already loaded song metadata, never open every album's lazy
+        # disc model. Albums with no indexed tracks are not candidates yet.
+        sync_store(self.discovery_albums, nsmallest(
+            8, (album for album in albums if totals[id(album)]),
+            key=discovery_rank))
         self.refreshing = False
         self.emit('changed')
         return GLib.SOURCE_REMOVE

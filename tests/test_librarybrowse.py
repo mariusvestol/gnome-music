@@ -12,6 +12,7 @@ from gnomemusic.coreartist import CoreArtist
 from gnomemusic.grilowrappers.grltrackerplaylists import Playlist
 from gnomemusic.widgets.playlistgenredialog import PlaylistGenreDialog
 from gnomemusic.views.searchview import SearchView
+from gnomemusic.views.homeview import HomeView
 from gnomemusic.views.genresview import GenresView as GenreGrid
 from gnomemusic.widgets.genrenavigationpage import GenreNavigationPage
 from gnomemusic.coremodel import CoreModel
@@ -184,6 +185,122 @@ class LibraryBrowseTests(unittest.TestCase):
         song.update(song.props.media)
         self.groups()
         changed.assert_not_called()
+
+    def test_discovery_prefers_unheard_tracks_then_fewer_plays_per_track(self):
+        # Deliberately oppose the alphabetic order, and include albums and
+        # singles with different track counts.
+        expected = []
+        for title, counts in [('Zulu', [0, 0]), ('Unfinished', [1, 0, 0, 0]),
+                              ('Partial', [1, 0]), ('Once', [1]),
+                              ('Again', [4, 4])]:
+            expected.append(self.album(title))
+            for i, count in enumerate(counts):
+                song = self.song(f'{title}-{i}', album=title)
+                song.props.media.set_play_count(count)
+                song.update(song.props.media)
+        self.album('Not indexed yet')
+        self.groups()
+        self.assertEqual(list(self.library.discovery_albums), expected)
+        self.assertTrue(all(album._model is None for album in self.albums))
+        self.app.props.coregrilo.writeback_tracker.assert_not_called()
+
+        # Counts alone can change without a new last-played timestamp.
+        self.songs[-2].props.play_count = 0
+        self.groups()
+        self.assertEqual(list(self.library.discovery_albums),
+                         expected[:3] + [expected[4], expected[3]])
+
+    def test_discovery_uses_timestamps_and_live_starts_without_changing_recent(self):
+        untouched = self.album('Untouched')
+        self.song('Untouched', album='Untouched')
+        partial = self.album('Partial')
+        first = self.song('First', album='Partial')
+        self.song('Second', album='Partial')
+        old = self.album('Old')
+        old_song = self.song('Old', album='Old')
+        old_song.props.media.set_last_played(GLib.DateTime.new_from_unix_utc(100))
+        old_song.update(old_song.props.media)
+        self.groups()
+        self.assertEqual(list(self.library.recent_albums), [old])
+        self.app.props.player.props.current_song = first
+        for stamp in (200, 300):
+            with patch('gnomemusic.librarybrowse.time.time', return_value=stamp):
+                self.app.props.player.emit('song-changed', 0)
+        self.groups()
+        self.assertEqual(list(self.library.discovery_albums), [untouched, partial, old])
+        self.assertEqual(list(self.library.recent_albums), [partial, old])
+        self.assertEqual(first.props.play_count, 0)
+        self.app.props.coregrilo.writeback_tracker.assert_not_called()
+        self.library.close()
+        self.library = LibraryBrowse(self.app)
+        self.assertEqual(list(self.library.discovery_albums), [untouched, partial, old])
+        self.assertEqual(list(self.library.recent_albums), [partial, old])
+
+    def test_discovery_matches_album_artist_and_drops_missing_tracks(self):
+        compilation = self.album('Shared', 'Various Artists')
+        solo = self.album('Shared', 'Solo')
+        self.song('Guest', album='Shared', artist='Singer', album_artist='Various Artists')
+        played = self.song('Solo', album='Shared', artist='Solo')
+        played.props.play_count = 1
+        self.groups()
+        self.assertEqual(list(self.library.discovery_albums), [compilation, solo])
+        self.songs.remove(0)
+        self.groups()
+        self.assertEqual(list(self.library.discovery_albums), [solo])
+        self.albums.remove_all()
+        self.groups()
+        self.assertEqual(list(self.library.discovery_albums), [])
+
+    def test_discovery_ties_vary_between_launches_but_remain_stable_on_refresh(self):
+        self.assertEqual(list(self.library.discovery_albums), [])
+        for i in range(30):
+            title = f'Album {i:02}'
+            self.album(title)
+            self.song(title, album=title)
+        self.groups()
+        self.library.close()
+        with patch('gnomemusic.librarybrowse.urandom', return_value=b'first launch'):
+            self.library = LibraryBrowse(self.app)
+        original = list(self.library.discovery_albums)
+        self.assertEqual(len(original), 8)
+        self.assertNotEqual(original, list(self.core.props.albums_sort)[:8])
+        changed = Mock()
+        self.library.discovery_albums.connect('items-changed', changed)
+        self.songs[0].update(self.songs[0].props.media)
+        self.groups()
+        self.assertEqual(list(self.library.discovery_albums), original)
+        changed.assert_not_called()
+        self.library.close()
+        with patch('gnomemusic.librarybrowse.urandom', return_value=b'next launch'):
+            self.library = LibraryBrowse(self.app)
+        self.assertNotEqual(list(self.library.discovery_albums), original)
+        self.assertTrue(all(album._model is None for album in self.albums))
+
+    def test_home_uses_discovery_and_keeps_recent_cards_when_counts_change(self):
+        old = self.album('Alpha')
+        fresh = self.album('Zulu')
+        for album in (old, fresh):
+            album._thumbnail = 'generic'
+        played = self.song('Old', album='Alpha')
+        played.props.play_count = 1
+        played.props.media.set_last_played(GLib.DateTime.new_from_unix_utc(100))
+        self.song('New', album='Zulu')
+        self.groups()
+        view = HomeView(self.app, self.library)
+        self.assertEqual(view._contents[view._albums], [fresh, old])
+        self.assertEqual(view._contents[view._recent], [old])
+        recent_card = view._recent.get_first_child()
+        discovery_card = view._albums.get_first_child()
+        played.props.play_count = 2
+        self.groups()
+        self.assertIs(view._recent.get_first_child(), recent_card)
+        self.assertIs(view._albums.get_first_child(), discovery_card)
+        with patch('gnomemusic.views.homeview.AlbumNavigationPage') as page:
+            discovery_card.emit('clicked')
+            page.assert_called_once_with(self.app, fresh)
+            self.app.props.window.props.navigation_view.push.assert_called_once_with(
+                page.return_value)
+        self.assertEqual(list(self.core.props.playlist), [])
 
     def test_genre_row_menu_uses_its_filtered_queue(self):
         song = self.song('One', ['Rock'])

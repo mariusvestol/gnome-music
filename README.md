@@ -6,7 +6,13 @@ This local variant is based on GNOME Music 46.0 for Ubuntu 24.04. It keeps
 the existing GTK/libadwaita interface and adds:
 
 - **Home**: the opening tab shows your playlists, recently played albums,
-  genre shortcuts and albums from your library. Listening history stays
+  genre shortcuts and **Less Played** albums. This row favors albums with
+  no played tracks, then those where you have heard the smallest share of
+  your available tracks, with fewer plays per track breaking ties. Equally
+  played albums vary between launches and stay in a stable order while
+  browsing; the selection updates as you listen. It uses existing local
+  metadata, without network requests or extra background timers.
+  Listening history stays
   local and survives restarts; existing Tracker play history is included.
 - **Audiobooks**: local MP3 books with per-book resume, 15-second skips and
   optional JSON chapters and synchronized text. The reader uses your chosen

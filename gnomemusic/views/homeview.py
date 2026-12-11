@@ -112,8 +112,14 @@ class HomeView(Adw.Bin):
             _('Explore Genres'), self._genres,
             lambda: self._window.show_genre(None)))
         self._albums = Gtk.Box(spacing=16)
+        discovery = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        description = label(
+            _('Albums you’ve heard little or nothing from.'), 'dim-label')
+        description.props.wrap = True
+        discovery.append(description)
+        discovery.append(self._album_scroll(self._albums))
         body.append(self._section(
-            _('From Your Library'), self._album_scroll(self._albums),
+            _('Less Played'), discovery,
             lambda: self._window.show_library('albums')))
 
         clamp = Adw.Clamp(maximum_size=1120, tightening_threshold=900,
@@ -199,5 +205,5 @@ class HomeView(Adw.Bin):
             list(self._library.genres)[1:],
             key=lambda group: (group.key == '', -group.props.count))
         self._replace(self._genres, genres[:6], self._genre_card)
-        self._replace(self._albums, list(self._core.props.albums_sort)[:8],
+        self._replace(self._albums, list(self._library.discovery_albums),
                       self._album_card)
