@@ -132,6 +132,11 @@ class AudiobooksView(Adw.Bin):
                                   ellipsize=Pango.EllipsizeMode.END,
                                   css_classes=['title-2'])
         navigation.append(self._heading)
+        self._follow = Gtk.ToggleButton(
+            label=_('Follow Playback'), active=True, valign=Gtk.Align.CENTER,
+            css_classes=['flat'])
+        self._follow.connect('toggled', self._follow_changed)
+        navigation.append(self._follow)
         page.append(navigation)
         self._notice = Gtk.Label(wrap=True, xalign=0, visible=False,
                                  css_classes=['dim-label'])
@@ -170,11 +175,6 @@ class AudiobooksView(Adw.Bin):
         scrolled.get_vscrollbar().add_controller(click)
         self._reader_stack.add_named(scrolled, 'text')
         page.append(self._reader_stack)
-        self._follow = Gtk.ToggleButton(
-            label=_('Follow Playback'), active=True, halign=Gtk.Align.CENTER,
-            css_classes=['accent', 'pill'])
-        self._follow.connect('toggled', self._follow_changed)
-        page.append(self._follow)
         self._stack.add_named(
             Adw.Clamp(maximum_size=900, child=page), 'reader')
 

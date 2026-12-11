@@ -7,8 +7,8 @@ import stat
 import weakref
 
 import gi
-gi.require_versions({'Gdk': '4.0', 'GdkPixbuf': '2.0'})
-from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject
+gi.require_versions({'Gdk': '4.0', 'GdkPixbuf': '2.0', 'Gsk': '4.0'})
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Graphene, Gsk
 
 from gnomemusic.asyncqueue import AsyncQueue
 from gnomemusic.signals import connect_weak
@@ -94,6 +94,37 @@ class CoverRequest(GObject.GObject):
         Gio.Task.new(None, self.cancel, complete, None).run_in_thread(worker)
 
 
+class BookCoverPaintable(GObject.GObject, Gdk.Paintable):
+    """Round the thumbnail with the same corners as small album covers."""
+
+    def __init__(self, texture, size):
+        super().__init__()
+        self._texture = texture
+        self._size = size
+
+    def do_snapshot(self, snapshot, width, height):
+        scale = min(width / self._texture.get_width(),
+                    height / self._texture.get_height())
+        w = self._texture.get_width() * scale
+        h = self._texture.get_height() * scale
+        rect = Graphene.Rect().init((width - w) / 2, (height - h) / 2, w, h)
+        rounded = Gsk.RoundedRect()
+        rounded.init_from_rect(rect, 4.5)
+        snapshot.push_rounded_clip(rounded)
+        snapshot.append_scaled_texture(
+            self._texture, Gsk.ScalingFilter.TRILINEAR, rect)
+        snapshot.pop()
+
+    def do_get_flags(self):
+        return Gdk.PaintableFlags.SIZE | Gdk.PaintableFlags.CONTENTS
+
+    def do_get_intrinsic_width(self):
+        return self._size
+
+    def do_get_intrinsic_height(self):
+        return self._size
+
+
 class BookCover:
     """Attach to an image without retaining hidden textures or polling."""
 
@@ -109,6 +140,7 @@ class BookCover:
         self._request = None
         self._handler = 0
         self._texture = None
+        self._paintable = None
         self._loaded = False
         connect_weak(image, 'map', self._load)
         connect_weak(image, 'unmap', self._hide)
@@ -130,6 +162,7 @@ class BookCover:
             image.set_from_icon_name('audio-x-generic-symbolic')
             image.props.pixel_size = 36
         self._texture = None
+        self._paintable = None
 
     def _hide(self, *args):
         if self._request:
@@ -175,7 +208,9 @@ class BookCover:
     def _show(self, texture):
         self._loaded = True
         self._texture = texture
+        self._paintable = (BookCoverPaintable(texture, self._size)
+                           if texture is not None else None)
         image = self._image()
-        if image is not None and texture is not None:
-            image.set_from_paintable(texture)
+        if image is not None and self._paintable is not None:
+            image.set_from_paintable(self._paintable)
             image.props.pixel_size = self._size

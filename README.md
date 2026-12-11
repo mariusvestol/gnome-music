@@ -214,10 +214,11 @@ Outside Audiobooks, the same button opens the music queue again.
 
 Use the chapter sidebar to jump between chapters, the player bar to seek,
 and the skip buttons to move 15 seconds. Scrolling through the text manually
-pauses automatic scrolling; **Follow Playback** brings you back. Text uses
-Music's current accent, adjusted for readability, with separate light/dark
-settings. Larger text fades between nearby passages, with smooth following
-for short advances and direct jumps to distant passages. Hover emphasizes
+pauses automatic scrolling; **Follow Playback**, beside the book title,
+brings you back. Text uses Music's current accent, adjusted for readability,
+with separate light/dark settings. Larger text fades between nearby passages,
+with smooth following for short advances and direct jumps to distant passages.
+Hover emphasizes
 the words without a background block. System animation preferences are
 respected; scrolling manually cancels the current movement.
 
