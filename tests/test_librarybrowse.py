@@ -251,6 +251,44 @@ class LibraryBrowseTests(unittest.TestCase):
         self.groups()
         self.assertEqual(list(self.library.discovery_albums), [])
 
+    def test_discovery_freshness_favors_time_away_without_hiding_unheard_tracks(self):
+        now = 2_000_000_000
+        old = self.album('Older')
+        recent = self.album('Recent')
+        unexplored = self.album('Mostly unheard')
+        for title, size, listened, timestamp in [
+                ('Older', 5, 3, now-30*86400),
+                ('Recent', 2, 1, now), ('Mostly unheard', 10, 1, now)]:
+            for i in range(size):
+                song = self.song(f'{title}-{i}', album=title)
+                if i < listened:
+                    song.props.media.set_last_played(GLib.DateTime.new_from_unix_utc(timestamp))
+                    song.props.media.set_play_count(1)
+                    song.update(song.props.media)
+        with patch('gnomemusic.librarybrowse.time.time', return_value=now):
+            self.groups()
+        self.assertEqual(list(self.library.discovery_albums), [unexplored, old, recent])
+        # A month later, the temporary penalty no longer outweighs coverage.
+        with patch('gnomemusic.librarybrowse.time.time', return_value=now+30*86400):
+            self.library.refresh()
+        self.assertEqual(list(self.library.discovery_albums), [unexplored, recent, old])
+        self.app.props.coregrilo.writeback_tracker.assert_not_called()
+
+    def test_discovery_quick_start_counts_less_than_a_confirmed_listen(self):
+        quick = self.album('Quick skip')
+        self.album('Half heard')
+        started = self.song('Quick', album='Quick skip')
+        heard = self.song('Heard', album='Half heard')
+        self.song('Unheard', album='Half heard')
+        heard.props.play_count = 1
+        self.app.props.player.props.current_song = started
+        self.app.props.player.emit('song-changed', 0)
+        self.groups()
+        self.assertIs(self.library.discovery_albums[0], quick)
+        self.assertIs(self.library.recent_albums[0], quick)
+        self.assertEqual(started.props.play_count, 0)
+        self.app.props.coregrilo.writeback_tracker.assert_not_called()
+
     def test_discovery_ties_vary_between_launches_but_remain_stable_on_refresh(self):
         self.assertEqual(list(self.library.discovery_albums), [])
         for i in range(30):

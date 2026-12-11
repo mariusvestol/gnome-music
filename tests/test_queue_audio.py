@@ -9,6 +9,7 @@ import gc
 from array import array
 import math
 import os
+import random
 from pathlib import Path
 import struct
 import subprocess
@@ -332,13 +333,13 @@ class QueueAudioTests(unittest.TestCase):
         self.assertEqual(self.player.props.position, 0)
         self.assertIs(self.player.props.current_song, duplicate)
 
-    def test_shuffle_edit_preserves_current_song(self):
+    def test_shuffle_edit_preserves_current_song_and_shuffle_mode(self):
         self.start()
         current = self.player.props.current_song
         self.player.props.repeat_mode = RepeatMode.SHUFFLE
         self.player.enqueue(self.songs[1], play_next=True)
         self.assertIs(self.player.props.current_song, current)
-        self.assertEqual(self.player.props.repeat_mode, RepeatMode.NONE)
+        self.assertEqual(self.player.props.repeat_mode, RepeatMode.SHUFFLE)
         self.assertEqual(self.player.props.state, Playback.PLAYING)
 
     def test_manual_queue_is_fifo_ahead_of_album_and_play_next_is_first(self):
@@ -373,6 +374,156 @@ class QueueAudioTests(unittest.TestCase):
         self.assertEqual(self.player.manual_queue_songs(), [second])
         self.player.props.repeat_mode = RepeatMode.NONE
         self.assertEqual(self.player.manual_queue_songs(), [second])
+
+    def _shuffle_library(self, count=33, repeat_mode=None):
+        core, _, _ = self._start_search_playback(repeat_mode)
+        self.app.props.settings.reset('recently-played')
+        source = Gio.ListStore.new(CoreSong)
+        for index in range(count):
+            media = Grl.Media.audio_new()
+            media.set_source('test')
+            media.set_id(f'shuffle-{index}')
+            media.set_url(self.uri[index % len(self.uri)])
+            media.set_title(f'Track {index:02}')
+            media.set_artist('Test artist')
+            media.set_album('Shuffle album')
+            media.set_duration(3)
+            song = CoreSong(self.app, media)
+            song.props.validation = CoreSong.Validation.SUCCEEDED
+            song.props.state = SongWidget.State.UNPLAYED
+            song._thumbnail = 'generic'
+            source.append(song)
+        return core, source
+
+    def test_shuffle_restart_keeps_all_33_tracks_and_manual_choices(self):
+        from gnomemusic.player import PlayerPlaylist
+        core, source = self._shuffle_library()
+        first = self.player.enqueue(self.songs[2])
+        second = self.player.enqueue(self.songs[1])
+        self.player.props.repeat_mode = RepeatMode.SHUFFLE
+        orders = []
+        with patch('gnomemusic.freshness.random', random.Random(120)):
+            for _ in range(5):
+                core._set_player_model(PlayerPlaylist.Type.PLAYLIST, source)
+                self.player.play(source[19])
+                self.assertTrue(spin(2, lambda: self.player.props.state == Playback.PLAYING))
+                queue = self.player.queue_songs()
+                self.assertEqual(self.player.props.position, 0)
+                self.assertIs(self.player.props.current_song, queue[0])
+                self.assertEqual(queue[0].props.title, 'Track 19')
+                self.assertEqual(queue[1:3], [first, second])
+                self.assertEqual(len(queue[3:]), 32)
+                self.assertCountEqual([s.props.title for s in [queue[0]] + queue[3:]],
+                                      [s.props.title for s in source])
+                self.assertEqual(self.player.manual_queue_songs(), [first, second])
+                self.assertEqual(self.player.props.repeat_mode, RepeatMode.SHUFFLE)
+                orders.append(tuple(s.props.title for s in queue[3:]))
+        self.assertEqual(len(set(orders)), 5)
+        self.assertEqual([s.props.title for s in source],
+                         [f'Track {i:02}' for i in range(33)])
+
+    def test_shuffle_play_without_selection_starts_at_front_of_complete_mix(self):
+        core, source = self._shuffle_library()
+        self.player.props.repeat_mode = RepeatMode.SHUFFLE
+        orders = []
+        with patch('gnomemusic.freshness.random', random.Random(180)):
+            for _ in range(4):
+                core.props.active_core_object = source
+                self.player.play()
+                self.assertTrue(spin(2, lambda: self.player.props.state == Playback.PLAYING))
+                queue = self.player.queue_songs()
+                self.assertEqual(self.player.props.position, 0)
+                self.assertIs(self.player.props.current_song, queue[0])
+                self.assertEqual(len(queue[1:]), 32)
+                self.assertCountEqual([id(s) for s in queue], [id(s) for s in source])
+                orders.append(tuple(id(s) for s in queue))
+        self.assertEqual(len(set(orders)), 4)
+
+    def test_shuffle_resume_next_and_queue_selection_keep_existing_order(self):
+        core, source = self._shuffle_library()
+        self.player.props.repeat_mode = RepeatMode.SHUFFLE
+        with patch.object(self.player, '_fresh_order', wraps=self.player._fresh_order) as fresh:
+            core.props.active_core_object = source
+            self.player.play(source[19])
+            self.assertTrue(spin(2, lambda: self.player.props.state == Playback.PLAYING))
+            queue = self.player.queue_songs()
+            self.player.pause()
+            spin(.05)
+            self.player.play()
+            self.player.next()
+            self.assertTrue(spin(2, lambda: self.player.props.current_song is queue[1]))
+            self.player.play_queue_position(8)
+            self.assertTrue(spin(2, lambda: self.player.props.current_song is queue[8]))
+            self.assertEqual(self.player.queue_songs(), queue)
+            self.assertEqual(fresh.call_count, 1)
+
+    def test_saved_shuffle_setting_applies_to_first_library_play(self):
+        core, source = self._shuffle_library(repeat_mode=RepeatMode.SHUFFLE)
+        self.assertEqual(self.player.props.repeat_mode, RepeatMode.SHUFFLE)
+        core.props.active_core_object = source
+        self.player.play(source[19])
+        self.assertTrue(spin(2, lambda: self.player.props.state == Playback.PLAYING))
+        self.assertIs(self.player.props.current_song, source[19])
+        self.assertEqual(self.player.props.position, 0)
+        self.assertEqual(len(self.player.queue_songs()[1:]), 32)
+        self.assertCountEqual([id(s) for s in self.player.queue_songs()],
+                              [id(s) for s in source])
+
+    def test_manual_queue_edits_do_not_disable_or_regenerate_shuffle(self):
+        core, source = self._shuffle_library()
+        self.player.props.repeat_mode = RepeatMode.SHUFFLE
+        core.props.active_core_object = source
+        self.player.play(source[0])
+        self.assertTrue(spin(2, lambda: self.player.props.state == Playback.PLAYING))
+        current = self.player.props.current_song
+        automatic = self.player.queue_songs()[1:]
+        with patch.object(self.player, '_fresh_order', wraps=self.player._fresh_order) as fresh:
+            first = self.player.enqueue(self.songs[0])
+            second = self.player.enqueue(self.songs[1])
+            urgent = self.player.enqueue(self.songs[2], play_next=True)
+            self.assertEqual(self.player.queue_songs(),
+                             [current, urgent, first, second] + automatic)
+            self.player.move_queue_song(4, 1, manual=True)
+            promoted = self.player.manual_queue_songs()[0]
+            self.assertIs(promoted.props.media, automatic[0].props.media)
+            self.player.remove_queue_song(2)
+            self.assertEqual(self.player.manual_queue_songs(), [promoted, first, second])
+            self.assertEqual(self.player.queue_songs()[4:], automatic[1:])
+            self.assertIs(self.player.props.current_song, current)
+            self.assertEqual(self.player.props.repeat_mode, RepeatMode.SHUFFLE)
+            self.player.clear_queue()
+            self.assertEqual(self.player.queue_songs(), [current])
+            self.assertEqual(self.player.manual_queue_songs(), [])
+            self.assertEqual(self.player.props.repeat_mode, RepeatMode.SHUFFLE)
+            fresh.assert_not_called()
+            self.assertEqual(set(self.player._source_order), {id(current)})
+
+    def test_toggle_shuffle_protects_history_and_restores_remaining_source_order(self):
+        core, source = self._shuffle_library()
+        core.props.active_core_object = source
+        self.player.play(source[5])
+        self.assertTrue(spin(2, lambda: self.player.props.state == Playback.PLAYING))
+        before = self.player.queue_songs()
+        self.player.props.repeat_mode = RepeatMode.SHUFFLE
+        self.assertEqual(self.player.queue_songs()[:6], before[:6])
+        queued = self.player.enqueue(self.songs[1])
+        self.player.props.repeat_mode = RepeatMode.NONE
+        self.assertEqual(self.player.queue_songs(), before[:6] + [queued] + before[6:])
+        self.assertIs(self.player.props.current_song, source[5])
+        self.assertEqual(self.player._source_order, {})
+
+    def test_shuffle_preserves_duplicate_occurrences_and_selected_identity(self):
+        core, source = self._shuffle_library(3)
+        duplicate = self.player._manual_copy(source[0])
+        source.append(duplicate)
+        self.player.props.repeat_mode = RepeatMode.SHUFFLE
+        core.props.active_core_object = source
+        self.player.play(duplicate)
+        self.assertTrue(spin(2, lambda: self.player.props.state == Playback.PLAYING))
+        self.assertIs(self.player.props.current_song, duplicate)
+        self.assertIs(self.player.queue_songs()[0], duplicate)
+        self.assertCountEqual([id(s) for s in self.player.queue_songs()],
+                              [id(s) for s in source])
 
     def test_previous_keeps_pending_manual_choices_ahead_of_history(self):
         self.start()
@@ -709,6 +860,15 @@ class QueueAudioTests(unittest.TestCase):
         self.player.next()
         self.assertTrue(spin(2, lambda: self.player.props.current_song is self.songs[1]))
 
+    def test_enabling_shuffle_replaces_already_preloaded_successor(self):
+        self.start()
+        self.assertTrue(spin(3, lambda: self.player._gapless_set))
+        with patch.object(self.player, '_fresh_order', side_effect=lambda songs: songs[::-1]):
+            self.player.props.repeat_mode = RepeatMode.SHUFFLE
+        self.assertIsNone(self.player._pending_song)
+        self.assertTrue(spin(4, lambda: self.player.props.current_song is self.songs[2]))
+        self.assertEqual(self.player._gst_player.props.url, self.uri[2])
+
     def test_resume_keeps_preloaded_song_at_start(self):
         self.start()
         self.assertTrue(spin(3, lambda: self.player._gst_player._pending is not None))
@@ -746,9 +906,14 @@ class QueueAudioTests(unittest.TestCase):
         coremodel._set_player_model(PlayerPlaylist.Type.PLAYLIST, source)
         self.assertEqual(len(self.player.queue_songs()), 2)
 
-    def _start_search_playback(self):
+    def _start_search_playback(self, repeat_mode=None):
         self.player.stop()
         self.player._playlist._discoverer.stop()
+        # This fixture replaces Player on the same application. The retired
+        # player must not handle shared setting changes against the new core.
+        self.app.props.settings.disconnect_by_func(self.player._on_repeat_mode_changed)
+        if repeat_mode is not None:
+            self.app.props.settings.set_enum('repeat', repeat_mode.value)
         self.app.props.search = Search()
         self.app.props.search.props.search_mode_active = True
         coremodel = CoreModel(self.app)

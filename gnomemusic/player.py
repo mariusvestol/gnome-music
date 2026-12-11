@@ -25,17 +25,17 @@
 from __future__ import annotations
 from enum import Enum, IntEnum
 from gettext import gettext as _
-from random import randrange
 import time
 import typing
 
 import gi
 gi.require_version('GstPbutils', '1.0')
-from gi.repository import Gio, GLib, GObject, GstPbutils, Gtk
+from gi.repository import Gio, GLib, GObject, GstPbutils
 
 from gnomemusic.coresong import CoreSong
 from gnomemusic.gstplayer import Playback
 from gnomemusic.crossfadeplayer import CrossfadePlayer
+from gnomemusic.freshness import fresh_shuffle, song_penalty
 from gnomemusic.widgets.songwidget import SongWidget
 
 
@@ -89,7 +89,6 @@ class PlayerPlaylist(GObject.GObject):
         self._app = application
         self._log = application.props.log
         self._position = 0
-        self.manual_ids = set()
 
         self._validation_songs = {}
         self._discoverer = GstPbutils.Discoverer()
@@ -99,8 +98,6 @@ class PlayerPlaylist(GObject.GObject):
         self._coremodel = self._app.props.coremodel
         self._model = self._coremodel.props.playlist_sort
         self._model_recent = self._coremodel.props.recent_playlist
-
-        self.connect("notify::repeat-mode", self._on_repeat_mode_changed)
 
     def has_next(self):
         """Test if there is a song after the current one.
@@ -255,10 +252,7 @@ class PlayerPlaylist(GObject.GObject):
             return None
 
         if song is None:
-            if self.props.repeat_mode == RepeatMode.SHUFFLE:
-                position = randrange(0, self._model.get_n_items())
-            else:
-                position = 0
+            position = 0
             song = self._model.get_item(position)
             song.props.state = SongWidget.State.PLAYING
             self._position = position
@@ -284,30 +278,6 @@ class PlayerPlaylist(GObject.GObject):
         recent_size = self._coremodel.props.recent_playlist_size
         offset = max(0, self._position - recent_size)
         self._model_recent.set_offset(offset)
-
-    def _on_repeat_mode_changed(self, klass, param):
-        if self.props.repeat_mode == RepeatMode.SHUFFLE:
-            protected = []
-            if self.manual_ids:
-                songs = list(self._model)
-                first = (self.props.position + 1
-                         if self.props.current_song else 0)
-                protected = songs[:first] + [
-                    song for song in songs[first:]
-                    if id(song) in self.manual_ids]
-            self._model.set_sorter(None)
-            for idx, coresong in enumerate(self._model):
-                coresong.update_shuffle_pos()
-                coresong.props.shuffle_pos += len(protected)
-            for idx, coresong in enumerate(protected):
-                coresong.props.shuffle_pos = idx
-
-            song_sorter_exp = Gtk.PropertyExpression.new(
-                CoreSong, None, "shuffle-pos")
-            songs_sorter = Gtk.NumericSorter.new(song_sorter_exp)
-            self._model.set_sorter(songs_sorter)
-        elif self.props.repeat_mode in [RepeatMode.NONE, RepeatMode.ALL]:
-            self._model.set_sorter(None)
 
     def _validate_song(self, coresong):
         # Song is being processed or has already been processed.
@@ -408,6 +378,8 @@ class Player(GObject.GObject):
         self._loading_source = False
         self._source_pending = False
         self._manual_queue = []
+        # Identity/rank only: this must not keep removed song objects alive.
+        self._source_order = {}
         self._saved_song = None
         self._saved_position = 0.
         self._audiobooks = None
@@ -424,9 +396,7 @@ class Player(GObject.GObject):
         self._settings.connect("changed::repeat", self._on_repeat_mode_changed)
 
         self._repeat = RepeatMode(self._settings.get_enum("repeat"))
-        self.bind_property(
-            'repeat-mode', self._playlist, 'repeat-mode',
-            GObject.BindingFlags.SYNC_CREATE)
+        self._playlist.props.repeat_mode = self._repeat
 
         self._new_clock = True
 
@@ -594,7 +564,6 @@ class Player(GObject.GObject):
     def _queue_changed(self):
         if not self._loading_source and not self._source_pending:
             self._manual_queue = self.manual_queue_songs()
-        self._playlist.manual_ids = {id(song) for song in self._manual_queue}
         self.notify('has-next')
         self.notify('has-previous')
         self.emit('queue-changed')
@@ -615,6 +584,7 @@ class Player(GObject.GObject):
         self._manual_queue = self.manual_queue_songs()
         self._loading_source = True
         self._source_pending = True
+        self._source_order.clear()
         if not self.props.radio_mode and self.props.audiobook is None:
             self.stop()
 
@@ -634,10 +604,40 @@ class Player(GObject.GObject):
         manual = {id(song) for song in self._manual_queue}
         source = [song for song in self.queue_songs()
                   if id(song) not in manual]
+        if not source and not self._manual_queue:
+            return None
+        if self.props.repeat_mode == RepeatMode.SHUFFLE:
+            # A library Play starts a fresh, complete pass. Queue activation,
+            # pause/resume and Next never enter this path.
+            self._source_order = {id(song): i for i, song in enumerate(source)}
+            position = next((i for i, song in enumerate(source)
+                             if song is requested), None)
+            if (position is None and requested is not None
+                    and id(requested) not in manual):
+                position = next((i for i, song in enumerate(source)
+                                 if song == requested), None)
+            if position is not None:
+                selected = source.pop(position)
+                remaining = self._fresh_order(source)
+                songs = [selected] + self._manual_queue + remaining
+            elif requested is None and source:
+                remaining = self._fresh_order(source)
+                selected = remaining.pop(0)
+                songs = [selected] + self._manual_queue + remaining
+            elif requested is None or id(requested) in manual:
+                songs = self._manual_queue + self._fresh_order(source)
+                selected = requested or (songs[0] if songs else None)
+            else:
+                return None
+            self._replace_queue(songs)
+            selected = self._playlist.set_song(selected)
+            # Do not consume pending manual choices using the old queue's
+            # position while the replacement and selection are in progress.
+            self._source_pending = False
+            self._queue_changed()
+            return selected
         if requested is None and source:
-            requested = (source[randrange(len(source))]
-                         if self.props.repeat_mode == RepeatMode.SHUFFLE
-                         else source[0])
+            requested = source[0]
         if requested is None and self._manual_queue:
             requested = self._manual_queue[0]
         selected = self._playlist.set_song(requested)
@@ -654,6 +654,32 @@ class Player(GObject.GObject):
                          + source[position:])
             self._replace_queue(songs)
         return selected
+
+    def _fresh_order(self, songs):
+        starts = dict(self._settings.get_value('recently-played').unpack())
+        now = time.time()
+        return fresh_shuffle(
+            songs, [song_penalty(song, starts, now) for song in songs])
+
+    def _change_shuffle(self, enabled):
+        if self._loading_source or self._source_pending:
+            return
+        songs = self.queue_songs()
+        current = self.props.queue_song
+        first = self.props.position + 1 if current else 0
+        manual = self.manual_queue_songs()
+        manual_ids = {id(song) for song in manual}
+        automatic = [song for song in songs[first:]
+                     if id(song) not in manual_ids]
+        if enabled:
+            self._source_order = {id(song): i for i, song in enumerate(songs)
+                                  if id(song) not in manual_ids}
+            automatic = self._fresh_order(automatic)
+        else:
+            automatic.sort(key=lambda song: self._source_order.get(
+                id(song), len(songs)))
+            self._source_order.clear()
+        self._replace_queue(songs[:first] + manual + automatic)
 
     def _prioritize_manual(self):
         # Going back into playback history can put a consumed manual track
@@ -679,9 +705,9 @@ class Player(GObject.GObject):
             self._playlist_model.set_sorter(None)
             queue = self._app.props.coremodel.props.playlist
             queue.splice(0, queue.get_n_items(), songs)
-            # Manual ordering fixes the current shuffled order in place.
-            if self.props.repeat_mode == RepeatMode.SHUFFLE:
-                self.props.repeat_mode = RepeatMode.NONE
+            ids = {id(song) for song in songs}
+            self._source_order = {key: rank for key, rank in
+                                  self._source_order.items() if key in ids}
             if current is not None:
                 self._playlist._position = next(
                     (i for i, song in enumerate(songs) if song is current), 0)
@@ -1005,8 +1031,17 @@ class Player(GObject.GObject):
         if mode == self._repeat:
             return
 
+        previous = self._repeat
         self._repeat = mode
+        self._playlist.props.repeat_mode = mode
         self._settings.set_enum("repeat", mode.value)
+        # Changing the next-track policy invalidates any native preloading.
+        self._gst_player.cancel_transition()
+        self._on_transition_cancelled(self._gst_player)
+        if mode == RepeatMode.SHUFFLE:
+            self._change_shuffle(True)
+        elif previous == RepeatMode.SHUFFLE:
+            self._change_shuffle(False)
 
     @GObject.Property(type=int, default=0, flags=GObject.ParamFlags.READABLE)
     def position(self):

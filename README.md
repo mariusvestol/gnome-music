@@ -7,10 +7,13 @@ the existing GTK/libadwaita interface and adds:
 
 - **Home**: the opening tab shows your playlists, recently played albums,
   genre shortcuts and **Less Played** albums. This row favors albums with
-  no played tracks, then those where you have heard the smallest share of
-  your available tracks, with fewer plays per track breaking ties. Equally
-  played albums vary between launches and stay in a stable order while
-  browsing; the selection updates as you listen. It uses existing local
+  no played tracks and those where you have heard a small share of your
+  available tracks. Recently heard tracks add a modest penalty averaged
+  across the album, so one recent song does not hide an otherwise unheard
+  album. Brief starts count less than registered listens; fewer plays per
+  track break ties. Equally ranked albums vary between launches and stay
+  in a stable order while browsing; the selection updates as you listen.
+  **Recently Played** continues to show your latest starts. It uses local
   metadata, without network requests or extra background timers.
   Listening history stays
   local and survives restarts; existing Tracker play history is included.
@@ -76,9 +79,27 @@ the existing GTK/libadwaita interface and adds:
   Starting another album or playlist plays the selected track immediately,
   keeps pending manual choices next, and replaces the automatic remainder.
   Played, skipped, removed and cleared manual entries are not carried over.
-  Double-click a queued song to play it. Queue edits do not
-  modify saved playlists. Manually ordering a shuffled queue keeps the
-  displayed order and switches shuffle off.
+  Double-click a queued song to play it. Queue edits do not modify saved
+  playlists or turn shuffle off.
+- **Shuffle**: starting an album or playlist makes a new shuffle of the
+  whole collection. If you choose a song, it plays first and every other
+  track remains upcoming. Pending manual choices stay ahead of the automatic
+  remainder in your chosen order. Pause/resume, Next, queue edits and jumping
+  to a song in Up Next keep the existing order. Turning shuffle on during
+  playback mixes the automatic remainder; turning it off restores that
+  remainder's source order, preserving the current song and manual choices.
+  A shuffled pass stops at its end.
+  The mix gently favors songs you have not heard recently by choosing among
+  up to eight random orders, without removing songs or ranking them
+  deterministically.
+  History is shared across albums and playlists. Registered listens have a
+  three-day half-life; brief starts have a smaller, six-hour effect. Without
+  differing or recent history scores, one ordinary shuffle is enough.
+  Less Played uses the same recency scores alongside listening coverage.
+  This is a small local implementation inspired by
+  [Spotify's freshness approach](https://engineering.atspotify.com/2025/11/shuffle-making-random-feel-more-human),
+  using existing metadata and bounded recent-start history. It runs when
+  needed, with no network requests, new services or background timers.
 - **Song menus**: right-click a song for Play Next, Add to Queue, Go to Album,
   Add to Playlist, or Star. The existing three-dot button opens the same menu.
   The currently playing song has a star and a three-dot menu in both the

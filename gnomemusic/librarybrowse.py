@@ -15,6 +15,7 @@ from gi.repository import Gio, GLib, GObject
 from gnomemusic.corealbum import CoreAlbum
 from gnomemusic.coreartist import CoreArtist
 from gnomemusic.coresong import CoreSong
+from gnomemusic.freshness import START_WEIGHT, album_score, recency_penalty
 from gnomemusic.grilowrappers.grltrackerplaylists import Playlist
 from gnomemusic.signals import connect_weak, weak_callback
 
@@ -245,22 +246,30 @@ class LibraryBrowse(GObject.Object):
 
         recent = {}
         totals = defaultdict(int)
-        heard = defaultdict(int)
-        plays = defaultdict(int)
+        heard = defaultdict(float)
+        plays = defaultdict(float)
+        recency = defaultdict(float)
+        now = time.time()
         for song in songs:
-            stamp = self._history.get(song.props.url, 0)
+            started = self._history.get(song.props.url, 0)
+            stamp = started
             played = song.props.last_played
             if played is not None:
                 stamp = max(stamp, played.to_unix())
             album = song_albums[id(song)]
             if album is not None:
                 key = id(album)
-                # Include recent starts before Tracker's play-count threshold,
-                # as well as older history that only has a count or timestamp.
-                count = max(song.props.play_count, int(bool(stamp)))
+                confirmed = song.props.play_count > 0 or played is not None
+                # A quick start/skip is weaker than a registered listen. Keep
+                # Recently Played's existing start-based history unchanged.
+                coverage = 1. if confirmed else START_WEIGHT if started else 0.
+                count = max(song.props.play_count, coverage)
                 totals[key] += 1
-                heard[key] += int(count > 0)
+                heard[key] += coverage
                 plays[key] += count
+                recency[key] += recency_penalty(
+                    played.to_unix() if played is not None else 0,
+                    started, now)
             if stamp and album is not None:
                 old = recent.get(id(album), (0, album))
                 recent[id(album)] = (max(stamp, old[0]), album)
@@ -276,7 +285,9 @@ class LibraryBrowse(GObject.Object):
                           digest_size=8).digest()
             # Compare coverage and plays per available track so a long album
             # is not penalized just for having more tracks than a single.
-            return heard[key] / totals[key], plays[key] / totals[key], tie
+            score = album_score(heard[key] / totals[key],
+                                recency[key] / totals[key])
+            return score, plays[key] / totals[key], tie
 
         # Use the already loaded song metadata, never open every album's lazy
         # disc model. Albums with no indexed tracks are not candidates yet.
