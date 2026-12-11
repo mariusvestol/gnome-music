@@ -46,6 +46,11 @@ class TextModel(GObject.GObject, Gio.ListModel):
 
 
 class AudiobooksView(Adw.Bin):
+    __gsignals__ = {
+        'chapters-changed': (GObject.SignalFlags.RUN_FIRST, None, ()),
+        'chapter-changed': (GObject.SignalFlags.RUN_FIRST, None, (int,))
+    }
+
     title = GObject.Property(type=str, default=_('Audiobooks'))
     icon_name = GObject.Property(type=str, default='audio-x-generic-symbolic')
 
@@ -57,7 +62,6 @@ class AudiobooksView(Adw.Bin):
         self._transcript = None
         self._model = None
         self._selection = None
-        self._chapter_names = None
         self._rows = {}
         self._active = -1
         self._chapter = -1
@@ -65,7 +69,6 @@ class AudiobooksView(Adw.Bin):
         self._timer = 0
         self._job = None
         self._job_serial = 0
-        self._updating_chapter = False
         self._built = False
         self._folder_library = None
         self._stack = Gtk.Stack()
@@ -130,10 +133,6 @@ class AudiobooksView(Adw.Bin):
                                   css_classes=['title-2'])
         navigation.append(self._heading)
         page.append(navigation)
-        self._chapters = Gtk.DropDown(enable_search=True, hexpand=True,
-                                      tooltip_text=_('Choose Chapter'))
-        self._chapters.connect('notify::selected', self._select_chapter)
-        page.append(self._chapters)
         self._notice = Gtk.Label(wrap=True, xalign=0, visible=False,
                                  css_classes=['dim-label'])
         page.append(self._notice)
@@ -240,6 +239,7 @@ class AudiobooksView(Adw.Bin):
         self._release_text()
         self._book = book
         self._text_path = book.transcript
+        self.emit('chapters-changed')
         self._heading.props.label = book.title
         self._heading.props.tooltip_text = book.title
         self._stack.props.visible_child_name = 'reader'
@@ -280,21 +280,13 @@ class AudiobooksView(Adw.Bin):
         self._model = TextModel(transcript)
         self._selection = Gtk.NoSelection.new(self._model)
         self._text.props.model = self._selection
-        self._updating_chapter = True
-        self._chapter_names = Gtk.StringList.new([
-            ('    ' if c.level == 'chapter' else '') + c.title
-            for c in transcript.chapters])
-        self._chapters.props.model = self._chapter_names
-        self._chapters.props.selected = (
-            0 if transcript.chapters else Gtk.INVALID_LIST_POSITION)
-        self._updating_chapter = False
-        self._chapters.props.visible = bool(transcript.chapters)
         self._follow.props.visible = bool(transcript.segments)
         self._reader_stack.props.visible_child_name = (
             'text' if transcript.segments else 'empty')
         self._active = self._chapter = -1
         self._follow.props.active = True
         self._refresh()
+        self.emit('chapters-changed')
 
     def _setup_text(self, factory, item):
         item.props.child = Gtk.Label(
@@ -327,12 +319,23 @@ class AudiobooksView(Adw.Bin):
         if self._transcript and index < len(self._transcript.segments):
             self._play_at(self._transcript.segments[index].start)
 
-    def _select_chapter(self, *args):
-        if self._updating_chapter or self._transcript is None:
-            return
-        index = self._chapters.props.selected
-        if index < len(self._transcript.chapters):
-            self._play_at(self._transcript.chapters[index].start)
+    @property
+    def book(self):
+        return self._book
+
+    @property
+    def chapters(self):
+        return self._transcript.chapters if self._transcript else ()
+
+    @property
+    def current_chapter(self):
+        return self._chapter
+
+    def play_chapter(self, index):
+        if 0 <= index < len(self.chapters):
+            chapter = self.chapters[index]
+            if chapter.level != 'part':
+                self._play_at(chapter.start)
 
     def _play_at(self, position):
         self._player.play_audiobook(self._book, position)
@@ -410,10 +413,7 @@ class AudiobooksView(Adw.Bin):
         chapter = self._transcript.chapter_at(position)
         if chapter != self._chapter:
             self._chapter = chapter
-            self._updating_chapter = True
-            self._chapters.props.selected = (
-                chapter if chapter >= 0 else Gtk.INVALID_LIST_POSITION)
-            self._updating_chapter = False
+            self.emit('chapter-changed', chapter)
 
     def _stop_timer(self):
         if self._timer:
@@ -433,15 +433,13 @@ class AudiobooksView(Adw.Bin):
         self._model = self._transcript = None
         self._rows.clear()
         self._active = self._chapter = -1
-        self._chapters.props.model = None
-        self._chapter_names = None
-        self._chapters.props.visible = False
         self._follow.props.visible = False
         self._reader_stack.props.visible_child_name = 'empty'
+        self.emit('chapters-changed')
 
     def _back(self, *args):
-        self._release_text()
         self._book = None
+        self._release_text()
         self._stack.props.visible_child_name = 'shelf'
         self._shelf_refresh()
         self._refresh()

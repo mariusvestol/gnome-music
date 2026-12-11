@@ -86,7 +86,13 @@ class Window(Adw.ApplicationWindow):
         self._library_browse = None
         self._setup_view()
         from gnomemusic.widgets.queuepanel import QueuePanel
-        self._queue_split.props.sidebar = QueuePanel(app, self)
+        self._sidebar_stack = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
+        self._sidebar_stack.add_named(QueuePanel(app, self), 'queue')
+        self._chapter_panel = None
+        self._queue_split.props.sidebar = self._sidebar_stack
+        self._navigation_view.connect(
+            'notify::visible-page', self._sync_sidebar)
+        self._sync_sidebar()
         self._queue_split.bind_property(
             'show-sidebar', self._player_toolbar._queue_button, 'active',
             GObject.BindingFlags.BIDIRECTIONAL
@@ -114,6 +120,21 @@ class Window(Adw.ApplicationWindow):
     def toggle_queue(self):
         split = self._queue_split
         split.props.show_sidebar = not split.props.show_sidebar
+
+    def _sync_sidebar(self, *args):
+        if not hasattr(self, '_sidebar_stack'):
+            return
+        chapters = (self._is_main_view_active()
+                    and self._stack.props.visible_child_name == 'audiobooks')
+        if chapters and self._chapter_panel is None:
+            from gnomemusic.widgets.chapterpanel import ChapterPanel
+            self._chapter_panel = ChapterPanel(
+                self.views[View.AUDIOBOOK], self)
+            self._sidebar_stack.add_named(self._chapter_panel, 'chapters')
+        self._sidebar_stack.props.visible_child_name = (
+            'chapters' if chapters else 'queue')
+        self._player_toolbar._queue_button.props.tooltip_text = (
+            _('Chapters') if chapters else _('Queue'))
 
     def show_toast(self, title):
         self._toast_overlay.add_toast(Adw.Toast.new(title))
@@ -286,6 +307,7 @@ class Window(Adw.ApplicationWindow):
 
     def _on_stack_visible_child_changed(self, klass, value):
         self.props.active_view = self._stack.props.visible_child
+        self._sync_sidebar()
         name = self._stack.props.visible_child_name
         if name in self._navigation_names:
             index = self._navigation_names.index(name)

@@ -141,7 +141,7 @@ There are no import, attach or remove buttons in Music:
    closed are picked up next time you open it.
 4. Select a book to prepare it in the bottom player, then press **Play**.
    Playback controls and the timer live in that shared player. The reader
-   keeps the chapter selector and synchronized text.
+   shows synchronized text; the queue button opens **Chapters** in this section.
 
 Subfolders are supported. Hidden folders and directory symlinks are skipped;
 individual MP3/JSON symlinks work without copying or changing the originals.
@@ -192,7 +192,13 @@ Example `book.json` (UTF-8):
   markers maximum). Missing or invalid text displays a message and leaves
   audio available. Music does not generate timestamps or run speech models.
 
-Use the chapter chooser to jump between chapters, the player bar to seek,
+The **Chapters** sidebar groups chapters under part headings and highlights
+the current chapter using your accent color. Opening it brings the current
+chapter into view. Click a chapter to jump to it; in a narrow window the panel
+closes after choosing. This uses the already loaded JSON, with no extra polling.
+Outside Audiobooks, the same button opens the music queue again.
+
+Use the chapter sidebar to jump between chapters, the player bar to seek,
 and the skip buttons to move 15 seconds. Scrolling through the text manually
 pauses automatic scrolling; **Follow Playback** brings you back. Text uses
 Music's current accent, adjusted for readability, with separate light/dark

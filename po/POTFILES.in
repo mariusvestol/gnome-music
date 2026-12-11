@@ -41,6 +41,7 @@ gnomemusic/views/playlistsview.py
 gnomemusic/views/searchview.py
 gnomemusic/widgets/albumwidget.py
 gnomemusic/widgets/appearancepage.py
+gnomemusic/widgets/chapterpanel.py
 gnomemusic/widgets/currentsongcontrols.py
 gnomemusic/widgets/discbox.py
 gnomemusic/widgets/genrecard.py

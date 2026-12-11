@@ -32,6 +32,10 @@ audio.symlink_to(Path(sys.argv[1]))
 sidecar = folder / 'text.json'
 sidecar.write_text(json.dumps({
     'title': 'Lifecycle Book', 'audioFile': 'book.mp3',
+    'chapters': [{'start': 0, 'title': 'Part One', 'level': 'part'},
+                 {'start': 0, 'title': 'Chapter One'},
+                 {'start': 2, 'title': 'Chapter Two'},
+                 {'start': 8, 'title': 'Chapter Three'}],
     'segments': [{'start': 0, 'text': 'A chapter to listen to.'},
                  {'start': 2, 'text': 'The second passage.'}]}))
 with patch.object(TrackerWrapper, '_setup_host_miner_fs'), \
@@ -52,9 +56,17 @@ def check():
     window = app.props.window
     try:
         assert window.views[View.ALBUM] is None
+        assert window._chapter_panel is None
+        queue = window._sidebar_stack.get_child_by_name('queue')
         window._status_navpage.emit('audiobooks-requested')
         view = window.views[View.AUDIOBOOK]
         assert window._stack.props.visible_child_name == 'audiobooks'
+        panel = window._chapter_panel
+        assert window._sidebar_stack.props.visible_child is panel
+        assert window._player_toolbar._queue_button.props.tooltip_text == 'Chapters'
+        window.toggle_queue()
+        assert fixture.spin(2, panel.get_mapped)
+        assert panel._stack.props.visible_child_name == 'empty'
         assert fixture.spin(4, lambda: len(player.audiobooks.library.books) == 1)
         view.open_book(player.audiobooks.library.books[0])
         assert fixture.spin(4, lambda: view._transcript is not None)
@@ -64,18 +76,62 @@ def check():
         player.set_position(3)
         assert fixture.spin(3, lambda: player.get_position() >= 2.9)
         assert fixture.spin(1, lambda: view._active == 1)
+        assert panel._model.get_n_items() == 4
+        assert fixture.spin(1, lambda: panel._active == 2 and 2 in panel._rows)
+        assert panel._rows[0].props.label == 'PART ONE'
+        assert panel._rows[0].has_css_class('chapter-heading')
+        assert panel._rows[2].has_css_class('current-chapter')
+        # Part headings do not seek. Chapter rows use the normal precise seek.
+        panel._list.emit('activate', 0)
+        assert player.get_position() >= 2.9
+        panel._list.emit('activate', 3)
+        assert fixture.spin(2, lambda: player.get_position() >= 7.9)
+        assert fixture.spin(1, lambda: panel._active == 3)
+        assert not panel._rows[2].has_css_class('current-chapter')
+        assert panel._rows[3].has_css_class('current-chapter')
+        player.pause()
+        window.toggle_queue()
+        assert fixture.spin(2, lambda: panel._model is None)
+        assert panel._model is None and not panel._rows
+        window.toggle_queue()
+        assert fixture.spin(2, lambda: panel.get_mapped() and panel._active == 3)
         window._on_key_press(None, Gdk.KEY_f, 0, Gdk.ModifierType.CONTROL_MASK)
         assert not window._search.props.search_mode_active
         window.set_default_size(390, 650)
         assert fixture.spin(2, lambda: window._compact_navigation.props.visible)
         assert fixture.spin(2, lambda: view.get_width() <= 390), view.get_width()
+        assert window._queue_split.props.collapsed
+        if not window._queue_split.props.show_sidebar:
+            window.toggle_queue()
+        assert fixture.spin(2, lambda: panel._model is not None)
+        panel._list.emit('activate', 2)
+        assert not window._queue_split.props.show_sidebar
+        assert fixture.spin(2, lambda: 1.9 <= player.get_position() < 3)
+        assert fixture.spin(2, lambda: player.get_position() >= 2.9)
         # The reader releases its content when switching tabs, while audio
         # and the saved position continue independently.
         window._show_radio()
+        assert window._sidebar_stack.props.visible_child is queue
+        assert window._player_toolbar._queue_button.props.tooltip_text == 'Queue'
+        assert panel._model is None
         assert view._transcript is None and view._timer == 0
         assert player.props.state == Playback.PLAYING
         window._show_audiobooks()
         assert fixture.spin(3, lambda: view._transcript is not None)
+        window.toggle_queue()
+        assert fixture.spin(2, lambda: panel.get_mapped() and panel._active == 2)
+        # Returning to the shelf clears chapter content without stopping audio.
+        view._back()
+        assert panel._model is None
+        assert panel._stack.props.visible_child_name == 'empty'
+        assert player.props.state == Playback.PLAYING
+        assert panel._empty.props.title == 'Choose an Audiobook'
+        # An MP3 without chapter metadata remains playable.
+        book = player.audiobooks.library.books[0]
+        book.transcript = ''
+        view.open_book(book)
+        assert panel._empty.props.title == 'No Chapters'
+        assert panel._model is None
         assert not fixture.CALLBACK_ERRORS, fixture.CALLBACK_ERRORS
     except Exception:
         import traceback

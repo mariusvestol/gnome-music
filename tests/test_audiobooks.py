@@ -24,6 +24,7 @@ from gnomemusic.musiclogger import MusicLogger
 from gnomemusic.player import RepeatMode
 from gnomemusic.radio import RadioStation
 from gnomemusic.views.audiobooksview import AudiobooksView
+from gnomemusic.widgets.chapterpanel import ChapterPanel
 from gnomemusic.widgets.playertoolbar import PlayerToolbar
 
 
@@ -446,7 +447,7 @@ class AudiobookPlaybackTests(unittest.TestCase):
             self.assertTrue(fixture.spin(2, lambda: view._active == 2))
             self.assertIn('current-passage', view._rows[2].get_css_classes())
             self.assertGreater(view._timer, 0)
-            view._chapters.props.selected = 0
+            view.play_chapter(1)
             self.assertTrue(fixture.spin(2, lambda:
                 .35 <= self.player.get_position() < 1.))
             self.assertTrue(view._follow.props.active)
@@ -465,6 +466,54 @@ class AudiobookPlaybackTests(unittest.TestCase):
             self.assertTrue(fixture.spin(3, lambda: view._transcript is not None))
             self.assertLess(len(view._rows), 250)
             view._back()
+            self.assertIsNone(view._transcript)
+        finally:
+            host.destroy()
+
+    def test_chapter_sidebar_reveals_resume_and_releases_hidden_rows(self):
+        data = document()
+        data['chapters'] = [
+            {'start': index / 200, 'title': f'Chapter {index}'}
+            for index in range(2000)]
+        path = self.folder / 'text.json'
+        path.write_text(json.dumps(data))
+        self.book.transcript = str(path)
+        self.book.position = 8
+        view = AudiobooksView(self.app)
+        split = Adw.OverlaySplitView(content=view, show_sidebar=False)
+        host = Gtk.Window(child=split, default_width=900, default_height=650)
+        host._queue_split = split
+        host.toggle_queue = lambda: setattr(
+            split.props, 'show_sidebar', not split.props.show_sidebar)
+        try:
+            host.present()
+            view.open_book(self.book)
+            self.assertTrue(fixture.spin(3, lambda:
+                view._transcript is not None and view.current_chapter == 1600))
+            panel = ChapterPanel(view, host)
+            split.props.sidebar = panel
+            split.props.show_sidebar = True
+            self.assertTrue(fixture.spin(3, lambda:
+                1600 in panel._rows and panel._rows[1600].get_mapped()
+                and not panel._reveal_tick and not panel._scroll._settle_tick))
+            label = panel._rows[1600]
+            viewport = panel._list.get_parent()
+            valid, bounds = label.compute_bounds(viewport)
+            self.assertTrue(valid)
+            self.assertGreaterEqual(bounds.get_y(), 0)
+            self.assertLessEqual(bounds.get_y() + bounds.get_height(),
+                                 viewport.get_height())
+            self.assertLess(len(panel._rows), 250)
+            self.assertTrue(label.has_css_class('current-chapter'))
+            split.props.show_sidebar = False
+            self.assertIsNone(panel._model)
+            self.assertFalse(panel._rows)
+            self.assertEqual(panel._reveal_tick, 0)
+            self.assertEqual(panel._scroll._settle_tick, 0)
+            split.props.show_sidebar = True
+            self.assertTrue(fixture.spin(2, lambda: panel._active == 1600))
+            host.set_visible(False)
+            self.assertIsNone(panel._model)
             self.assertIsNone(view._transcript)
         finally:
             host.destroy()

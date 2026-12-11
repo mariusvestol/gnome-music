@@ -109,6 +109,39 @@ link:visited {
   color: @accent_color;
 }
 
+/* Chapter navigation shares the queue sidebar, with quiet part headings. */
+.chapter-panel { background-color: @window_bg_color; }
+.chapter-list { background: transparent; padding: 6px 12px 16px; }
+.chapter-list > row,
+.chapter-list > row:hover,
+.chapter-list > row:active,
+.chapter-list > row:selected {
+  background: transparent;
+  box-shadow: none;
+}
+.chapter-row {
+  padding: 9px 12px;
+  border-radius: 10px;
+  color: @window_fg_color;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+.chapter-list > row:hover .chapter-row:not(.chapter-heading) {
+  background-color: alpha(@accent_bg_color, 0.08);
+}
+.chapter-row.current-chapter,
+.chapter-list > row:hover .chapter-row.current-chapter {
+  background-color: alpha(@accent_bg_color, 0.16);
+  color: @accent_color;
+  font-weight: 700;
+}
+.chapter-row.chapter-heading {
+  margin-top: 18px;
+  padding-bottom: 7px;
+  font-size: 0.8em;
+  font-weight: 700;
+  color: alpha(@window_fg_color, 0.55);
+}
+
 /* Home cards follow the saved accent and the active color scheme. */
 .home-playlist {
   padding: 14px;
