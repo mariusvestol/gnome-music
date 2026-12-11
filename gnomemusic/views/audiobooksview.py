@@ -179,6 +179,8 @@ class AudiobooksView(Adw.Bin):
             Adw.Clamp(maximum_size=900, child=page), 'reader')
 
     def _shelf_refresh(self):
+        from gnomemusic.audiobookart import BookCover
+
         try:
             books = self._player.audiobooks.library.books
         except (OSError, ValueError, RecursionError) as error:
@@ -193,8 +195,10 @@ class AudiobooksView(Adw.Bin):
                         if book.position > 0 else _('Ready to Listen'))
             row = Adw.ActionRow(title=book.title, subtitle=subtitle,
                                 use_markup=False, activatable=True)
-            row.add_prefix(Gtk.Image(icon_name='audio-x-generic-symbolic',
-                                     pixel_size=32, margin_end=8))
+            image = Gtk.Image(width_request=74, height_request=74,
+                              margin_end=8, margin_top=8, margin_bottom=8)
+            BookCover(image).set_book(book)
+            row.add_prefix(image)
             row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
             row.connect('activated', lambda _, b=book: self.open_book(b))
             self._shelf.append(row)
@@ -446,9 +450,11 @@ class AudiobooksView(Adw.Bin):
 
     def _files_changed(self, changed_text):
         self._shelf_refresh()
+        library = self._player.audiobooks.library
+        if self._player.props.audiobook in library.books:
+            self._player.emit('song-changed')
         if self._book is None:
             return
-        library = self._player.audiobooks.library
         if self._book not in library.books:
             if self._player.props.audiobook is self._book:
                 self._player.audiobooks.leave()
@@ -461,8 +467,6 @@ class AudiobooksView(Adw.Bin):
         if (self._book.transcript in changed_text
                 or self._book.transcript != getattr(self, '_text_path', '')):
             self.open_book(self._book, select=False)
-        if self._player.props.audiobook is self._book:
-            self._player.emit('song-changed')
 
     def _on_map(self, *args):
         try:

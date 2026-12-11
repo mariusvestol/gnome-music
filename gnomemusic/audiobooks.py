@@ -142,6 +142,8 @@ class Book:
     duration: float = 0.
     finished: bool = False
     audio_id: str = ''
+    cover: str = ''
+    cover_version: str = ''
 
     @property
     def uri(self) -> str:
@@ -212,6 +214,10 @@ class BookLibrary:
                     continue
                 if not isinstance(book.audio_id, str):
                     continue
+                if (not isinstance(book.cover, str)
+                        or (book.cover and not Path(book.cover).is_absolute())
+                        or not isinstance(book.cover_version, str)):
+                    book.cover = book.cover_version = ''
                 timestamp(book.position)
                 timestamp(book.duration)
                 if not isinstance(book.finished, bool):
@@ -239,7 +245,7 @@ class BookLibrary:
 
     def reconcile(self, discovered: list[Book]) -> None:
         """Follow the folder, preserving live books and listening history."""
-        before = [asdict(book) for book in self.books]
+        before = self._records()
         by_path = {book.audio: book for book in self.books}
         by_id = {book.audio_id: book for book in self.books if book.audio_id}
         books = []
@@ -252,10 +258,20 @@ class BookLibrary:
                 book.audio_id = found.audio_id
                 book.title = found.title
                 book.transcript = found.transcript
+                book.cover = found.cover
+                book.cover_version = found.cover_version
             books.append(book)
         self.books = books
-        if before != [asdict(book) for book in books]:
+        if before != self._records():
             self.save()
+
+    def _records(self):
+        # Covers are derived from the folder, not listening history. Keep
+        # the catalog compatible with earlier versions and avoid writing
+        # progress to disk just because an optional image was replaced.
+        return [{key: value for key, value in asdict(book).items()
+                 if key not in ('cover', 'cover_version')}
+                for book in self.books]
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -266,7 +282,7 @@ class BookLibrary:
                     delete=False) as output:
                 pending = Path(output.name)
                 json.dump(
-                    {'version': 1, 'books': [asdict(b) for b in self.books]},
+                    {'version': 1, 'books': self._records()},
                     output, ensure_ascii=False, allow_nan=False)
             pending.replace(self.path)
         finally:

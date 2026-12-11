@@ -470,6 +470,70 @@ class AudiobookPlaybackTests(unittest.TestCase):
         finally:
             host.destroy()
 
+    def test_live_covers_preserve_audio_text_progress_and_music_art(self):
+        from test_audiobookart import write_cover
+        path = self.folder / 'cover.jpg'
+        write_cover(path)
+        (self.folder / 'book.json').write_text(json.dumps(document()))
+        toolbar = PlayerToolbar()
+        toolbar.props.player = self.player
+        toolbar.props.revealed = True
+        toolbar.setup_song_controls(self.app)
+        view = AudiobooksView(self.app)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.append(view)
+        box.append(toolbar)
+        host = Gtk.Window(child=box, default_width=1000, default_height=700)
+        try:
+            host.present()
+            self.assertTrue(fixture.spin(4, lambda: self.book.cover == str(path)))
+            identity = self.book.id
+            view.open_book(self.book)
+            self.assertTrue(fixture.spin(4, lambda:
+                toolbar._book_cover and toolbar._book_cover._texture is not None
+                and view._transcript is not None))
+            transcript = view._transcript
+            self.start_book(1)
+            old = toolbar._book_cover._texture
+            write_cover(path, color=0xa83244ff)
+            self.assertTrue(fixture.spin(4, lambda:
+                toolbar._book_cover._texture is not None
+                and toolbar._book_cover._texture is not old))
+            self.assertIs(view._transcript, transcript)
+            self.assertEqual(self.player.props.state, Playback.PLAYING)
+            path.write_bytes(b'broken cover')
+            self.assertTrue(fixture.spin(4, lambda:
+                toolbar._book_cover._texture is None
+                and toolbar._book_cover._loaded))
+            self.assertIs(view._transcript, transcript)
+            self.assertEqual(self.player.props.state, Playback.PLAYING)
+            # The shelf also refreshes the currently playing cover when
+            # there is no open reader book.
+            view._back()
+            path.unlink()
+            png = self.folder / 'cover.png'
+            write_cover(png, 'png')
+            self.assertTrue(fixture.spin(4, lambda:
+                self.book.cover == str(png)
+                and toolbar._book_cover._texture is not None))
+            self.assertEqual(self.book.id, identity)
+            self.assertGreater(self.player.get_position(), 1)
+            png.unlink()
+            self.assertTrue(fixture.spin(4, lambda:
+                self.book.cover == '' and toolbar._book_cover._texture is None))
+            self.assertEqual(toolbar._cover_image.props.icon_name,
+                             'audio-x-generic-symbolic')
+            self.assertEqual(self.player.props.state, Playback.PLAYING)
+            self.player.play_queue_position(0)
+            self.assertTrue(fixture.spin(2, lambda:
+                self.player.props.audiobook is None))
+            self.assertIsNone(toolbar._book_cover._source)
+            self.assertIs(toolbar._cover_image.props.paintable,
+                          toolbar._cover_paintable)
+            self.assertGreater(BookLibrary(self.catalog).books[0].position, 1)
+        finally:
+            host.destroy()
+
     def test_chapter_sidebar_reveals_resume_and_releases_hidden_rows(self):
         data = document()
         data['chapters'] = [

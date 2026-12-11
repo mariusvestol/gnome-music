@@ -3,6 +3,7 @@
 
 import os
 from pathlib import Path
+import stat
 from uuid import uuid4
 
 from gi.repository import Gio, GLib
@@ -32,6 +33,24 @@ def scan_folder(root, cache, cancellable):
             name for name in subdirs if not name.startswith('.'))
         folder = Path(directory)
         directories.add(folder)
+        cover, cover_version = '', ''
+        filenames = {name.casefold(): name for name in sorted(names)}
+        for name in ('cover.jpg', 'cover.png', 'cover.jpeg'):
+            if name not in filenames:
+                continue
+            candidate = folder / filenames[name]
+            try:
+                info = candidate.stat()
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+            except OSError:
+                continue
+            # Use the book folder, including when its MP3 is a symlink.
+            cover = str(candidate)
+            cover_version = ':'.join(str(value) for value in (
+                info.st_dev, info.st_ino, info.st_size,
+                info.st_mtime_ns, info.st_ctime_ns))
+            break
         audio = {}
         sidecars = []
         for name in sorted(names):
@@ -43,7 +62,8 @@ def scan_folder(root, cache, cancellable):
                 resolved = str(path.resolve())
                 audio[path] = Book(
                     uuid4().hex, resolved, path.stem,
-                    audio_id=f'{info.st_dev}:{info.st_ino}')
+                    audio_id=f'{info.st_dev}:{info.st_ino}',
+                    cover=cover, cover_version=cover_version)
             elif path.suffix.lower() == '.json' and path.is_file():
                 sidecars.append(path)
         by_stem = {path.stem.casefold(): book for path, book in audio.items()}

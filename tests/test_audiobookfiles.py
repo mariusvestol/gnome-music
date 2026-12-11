@@ -75,6 +75,43 @@ class AudiobookFolderTests(unittest.TestCase):
         self.assertFalse(self.library.books)
         self.assertTrue(moved.exists())
 
+    def test_local_cover_discovery_replacement_and_old_catalog(self):
+        original = self.root / 'outside.mp3'
+        original.touch()
+        linked = self.folder / 'book.mp3'
+        linked.symlink_to(original)
+        png = self.folder / 'Cover.PNG'
+        png.write_bytes(b'No image decoding during discovery')
+        self.library.reconcile(self.scan()[0])
+        book = self.library.books[0]
+        self.assertEqual(book.cover, str(png))
+        self.assertEqual(book.audio, str(original))
+        self.assertFalse(book.transcript)
+        book.position = 42
+        self.library.save()
+        catalog_before = self.library.path.read_bytes()
+        version = book.cover_version
+        png.write_bytes(b'Replacement with different bytes')
+        self.library.reconcile(self.scan()[0])
+        self.assertNotEqual(book.cover_version, version)
+        self.assertEqual(book.position, 42)
+        self.assertEqual(self.library.path.read_bytes(), catalog_before)
+        jpg = self.folder / 'cover.jpg'
+        jpg.touch()
+        self.library.reconcile(self.scan()[0])
+        self.assertEqual(book.cover, str(jpg))
+        jpg.unlink()
+        png.unlink()
+        self.library.reconcile(self.scan()[0])
+        self.assertEqual((book.cover, book.cover_version), ('', ''))
+        # Catalogs saved before cover support still restore all progress.
+        saved = json.loads(self.library.path.read_text())
+        self.assertNotIn('cover', saved['books'][0])
+        self.assertNotIn('cover_version', saved['books'][0])
+        restored = BookLibrary(self.library.path).books[0]
+        self.assertEqual(restored.position, 42)
+        self.assertEqual(restored.cover, '')
+
     def watch(self):
         self.changes, self.errors = [], []
         watcher = FolderLibrary(self.folder, self.library,

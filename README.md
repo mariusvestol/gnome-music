@@ -155,7 +155,21 @@ this folder also removes its saved catalog entry.
   My Book/
     book.mp3
     book.json      (optional)
+    cover.jpg      (optional; cover.png also works)
 ```
+
+Place **`cover.jpg` or `cover.png` beside the MP3** to show a cover in the
+audiobook list and bottom player, with or without JSON. `cover.jpeg` also works;
+names are case-insensitive, with JPG preferred if several are present. A cover
+applies to the books directly in that folder, including linked MP3 files.
+Adding, replacing or removing it updates the artwork while Audiobooks is open;
+otherwise changes appear next time you open that section.
+
+Covers stay local. Music decodes small thumbnails off the UI thread, with at
+most two loads at once, and releases them when their widgets are hidden.
+Missing, unreadable or invalid images use the standard icon and never prevent
+audio playback. Images are limited to 8 MiB, 36 megapixels and 12,000 pixels per
+side. No image downloads, disk thumbnail cache or background service is added.
 
 Example `book.json` (UTF-8):
 

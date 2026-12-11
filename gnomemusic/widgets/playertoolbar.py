@@ -72,6 +72,7 @@ class PlayerToolbar(Gtk.ActionBar):
         CoverPaintable.new_for_image(
             self._cover_image, ArtSize.SMALL, DefaultIconType.ALBUM)
         self._cover_paintable = self._cover_image.props.paintable
+        self._book_cover = None
 
         self._tooltip = TwoLineTip()
 
@@ -231,6 +232,8 @@ class PlayerToolbar(Gtk.ActionBar):
         coresong = player.props.current_song
         radio = player.props.radio_mode
         book = player.props.audiobook
+        if book is None and self._book_cover is not None:
+            self._book_cover.set_book(None)
         self.scale_and_timer.props.visible = not radio
         self._repeat_menu_button.props.visible = not radio and book is None
         self._repeat_action.set_enabled(not radio and book is None)
@@ -242,8 +245,10 @@ class PlayerToolbar(Gtk.ActionBar):
             self._title_label.props.label = book.title
             self._tooltip.props.title = book.title
             self._cover_paintable.props.coreobject = None
-            self._cover_image.set_from_icon_name('audio-x-generic-symbolic')
-            self._cover_image.props.pixel_size = 36
+            if self._book_cover is None:
+                from gnomemusic.audiobookart import BookCover
+                self._book_cover = BookCover(self._cover_image)
+            self._book_cover.set_book(book)
             self._update_book_status()
             return
         if radio:
