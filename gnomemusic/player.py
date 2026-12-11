@@ -89,6 +89,7 @@ class PlayerPlaylist(GObject.GObject):
         self._app = application
         self._log = application.props.log
         self._position = 0
+        self.manual_ids = set()
 
         self._validation_songs = {}
         self._discoverer = GstPbutils.Discoverer()
@@ -266,14 +267,16 @@ class PlayerPlaylist(GObject.GObject):
             self._update_model_recent()
             return song
 
+        # Prefer the exact queue occurrence when the same track appears twice.
+        exact = any(coresong is song for coresong in self._model)
         for idx, coresong in enumerate(self._model):
-            if coresong == song:
+            if coresong is song or (not exact and coresong == song):
                 coresong.props.state = SongWidget.State.PLAYING
                 self._position = idx
-                self._validate_song(song)
+                self._validate_song(coresong)
                 self._validate_next_song()
                 self._update_model_recent()
-                return song
+                return coresong
 
         return None
 
@@ -284,8 +287,20 @@ class PlayerPlaylist(GObject.GObject):
 
     def _on_repeat_mode_changed(self, klass, param):
         if self.props.repeat_mode == RepeatMode.SHUFFLE:
+            protected = []
+            if self.manual_ids:
+                songs = list(self._model)
+                first = (self.props.position + 1
+                         if self.props.current_song else 0)
+                protected = songs[:first] + [
+                    song for song in songs[first:]
+                    if id(song) in self.manual_ids]
+            self._model.set_sorter(None)
             for idx, coresong in enumerate(self._model):
                 coresong.update_shuffle_pos()
+                coresong.props.shuffle_pos += len(protected)
+            for idx, coresong in enumerate(protected):
+                coresong.props.shuffle_pos = idx
 
             song_sorter_exp = Gtk.PropertyExpression.new(
                 CoreSong, None, "shuffle-pos")
@@ -390,6 +405,9 @@ class Player(GObject.GObject):
         self._gapless_set = False
         self._pending_song = None
         self._editing_queue = False
+        self._loading_source = False
+        self._source_pending = False
+        self._manual_queue = []
         self._saved_song = None
         self._saved_position = 0.
         self._audiobooks = None
@@ -427,6 +445,10 @@ class Player(GObject.GObject):
         self._gst_player.bind_property(
             'state', self, 'state', GObject.BindingFlags.SYNC_CREATE)
         self.connect('notify::state', self._on_radio_state)
+        core = application.props.coremodel
+        if isinstance(core, GObject.Object):
+            core.connect('playlist-loading', self._on_source_loading)
+            core.connect('playlist-loaded', self._on_source_loaded)
 
     @GObject.Property(type=bool, default=False,
                       flags=GObject.ParamFlags.READABLE)
@@ -561,7 +583,7 @@ class Player(GObject.GObject):
         return self.props.state == Playback.PLAYING
 
     def _on_playlist_model_items_changed(self, model, pos, removed, added):
-        if self._editing_queue:
+        if self._editing_queue or self._loading_source:
             return
         if (not self.props.radio_mode and self.props.audiobook is None
                 and removed > 0
@@ -570,12 +592,83 @@ class Player(GObject.GObject):
         self._queue_changed()
 
     def _queue_changed(self):
+        if not self._loading_source and not self._source_pending:
+            self._manual_queue = self.manual_queue_songs()
+        self._playlist.manual_ids = {id(song) for song in self._manual_queue}
         self.notify('has-next')
         self.notify('has-previous')
         self.emit('queue-changed')
 
     def queue_songs(self):
         return list(self._playlist_model)
+
+    def manual_queue_songs(self):
+        """Pending user choices, identified by occurrence rather than track."""
+        if self._loading_source or self._source_pending:
+            return list(self._manual_queue)
+        first = self.props.position + 1 if self.props.queue_song else 0
+        manual = {id(song) for song in self._manual_queue}
+        return [song for song in self.queue_songs()[first:]
+                if id(song) in manual]
+
+    def _on_source_loading(self, core):
+        self._manual_queue = self.manual_queue_songs()
+        self._loading_source = True
+        self._source_pending = True
+        if not self.props.radio_mode and self.props.audiobook is None:
+            self.stop()
+
+    def _on_source_loaded(self, core, playlist_type):
+        self._loading_source = False
+        # Keep pending choices visible until play() knows the selected track.
+        # Queue edits detach the live source, so it cannot overwrite this tail.
+        if self._manual_queue:
+            manual = {id(song) for song in self._manual_queue}
+            source = [song for song in self.queue_songs()
+                      if id(song) not in manual]
+            self._replace_queue(source + self._manual_queue)
+        else:
+            self._queue_changed()
+
+    def _start_source(self, requested):
+        manual = {id(song) for song in self._manual_queue}
+        source = [song for song in self.queue_songs()
+                  if id(song) not in manual]
+        if requested is None and source:
+            requested = (source[randrange(len(source))]
+                         if self.props.repeat_mode == RepeatMode.SHUFFLE
+                         else source[0])
+        if requested is None and self._manual_queue:
+            requested = self._manual_queue[0]
+        selected = self._playlist.set_song(requested)
+        if selected is None:
+            return None
+        self._source_pending = False
+        if self._manual_queue:
+            if id(selected) in manual:
+                songs = self._manual_queue + source
+            else:
+                position = next(i for i, song in enumerate(source)
+                                if song is selected) + 1
+                songs = (source[:position] + self._manual_queue
+                         + source[position:])
+            self._replace_queue(songs)
+        return selected
+
+    def _prioritize_manual(self):
+        # Going back into playback history can put a consumed manual track
+        # before still-pending choices. Keep the visible and audible order
+        # aligned without turning consumed entries back into manual ones.
+        songs = self.queue_songs()
+        first = self.props.position + 1 if self.props.queue_song else 0
+        manual = self.manual_queue_songs()
+        if not manual:
+            return
+        ids = {id(song) for song in manual}
+        ordered = songs[:first] + manual + [
+            song for song in songs[first:] if id(song) not in ids]
+        if any(old is not new for old, new in zip(songs, ordered)):
+            self._replace_queue(ordered)
 
     def _replace_queue(self, songs):
         """Commit the visible order without modifying the library source."""
@@ -601,38 +694,69 @@ class Player(GObject.GObject):
             self._on_transition_cancelled(self._gst_player)
         self._queue_changed()
 
-    def enqueue(self, song, play_next=False):
-        songs = self.queue_songs()
+    def _manual_copy(self, song):
+        # Promoting an album row must detach its playback state too: the same
+        # song can subsequently occur in a new album and in the manual queue.
         queued = CoreSong(self._app, song.props.media)
         song.bind_property(
             'favorite', queued, 'favorite',
             GObject.BindingFlags.BIDIRECTIONAL
             | GObject.BindingFlags.SYNC_CREATE)
         queued.props.state = SongWidget.State.UNPLAYED
-        position = (self.props.position + 1
-                    if play_next and self.props.queue_song is not None
-                    else 0 if play_next else len(songs))
+        if song.props.validation == CoreSong.Validation.SUCCEEDED:
+            queued.props.validation = CoreSong.Validation.SUCCEEDED
+        return queued
+
+    def enqueue(self, song, play_next=False):
+        songs = self.queue_songs()
+        queued = self._manual_copy(song)
+        first = self.props.position + 1 if self.props.queue_song else 0
+        self._manual_queue = self.manual_queue_songs()
+        position = first if play_next else first + len(self._manual_queue)
+        self._manual_queue.insert(0 if play_next else len(self._manual_queue),
+                                  queued)
         songs.insert(position, queued)
         self._replace_queue(songs)
         return queued
 
-    def move_queue_song(self, source, target):
+    def move_queue_song(self, source, target, manual=None):
         songs = self.queue_songs()
         first = self.props.position + 1 if self.props.queue_song else 0
-        if not (first <= source < len(songs) and first <= target < len(songs)):
+        if not (first <= source < len(songs)
+                and first <= target <= len(songs)):
             return
-        songs.insert(target, songs.pop(source))
+        self._manual_queue = self.manual_queue_songs()
+        manual_ids = {id(song) for song in self._manual_queue}
+        if manual is None:
+            manual = target < len(songs) and id(songs[target]) in manual_ids
+        song = songs.pop(source)
+        was_manual = id(song) in manual_ids
+        manual_ids.discard(id(song))
+        boundary = first + len(manual_ids)
+        if manual:
+            target = min(target, boundary)
+            if not was_manual:
+                song = self._manual_copy(song)
+            manual_ids.add(id(song))
+        else:
+            target = max(target, boundary)
+        songs.insert(target, song)
+        self._manual_queue = [item for item in songs
+                              if id(item) in manual_ids]
         self._replace_queue(songs)
 
     def remove_queue_song(self, position):
         songs = self.queue_songs()
         first = self.props.position + 1 if self.props.queue_song else 0
         if first <= position < len(songs):
-            songs.pop(position)
+            removed = songs.pop(position)
+            self._manual_queue = [song for song in self._manual_queue
+                                  if song is not removed]
             self._replace_queue(songs)
 
     def clear_queue(self):
         first = self.props.position + 1 if self.props.queue_song else 0
+        self._manual_queue.clear()
         self._replace_queue(self.queue_songs()[:first])
 
     def play_queue_position(self, position):
@@ -746,18 +870,22 @@ class Player(GObject.GObject):
         :param CoreSong coresong: The CoreSong to play or None.
         """
         if self.props.audiobook is not None:
-            if coresong is None:
+            if coresong is None and not self._source_pending:
                 self.play_audiobook(self.props.audiobook)
                 return
             self.audiobooks.leave()
         if self.props.radio_mode:
-            if coresong is None:
+            if coresong is None and not self._source_pending:
                 self.play_radio(self.props.radio_station)
                 return
             self._leave_radio()
 
-        if self.props.current_song is None:
+        if self._source_pending:
+            coresong = self._start_source(coresong)
+        elif self.props.current_song is None:
             coresong = self._playlist.set_song(coresong)
+        if not self._source_pending:
+            self._prioritize_manual()
 
         if (coresong is not None
                 and coresong.props.validation == CoreSong.Validation.FAILED

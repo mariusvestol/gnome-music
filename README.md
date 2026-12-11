@@ -69,7 +69,14 @@ the existing GTK/libadwaita interface and adds:
   the buffer limit is not a cap on the application's total memory.
 - **Up Next**: show the queue with the list button or Ctrl+J; drag upcoming
   songs to reorder them, use the row menu to move/remove them, or clear
-  upcoming songs. Double-click a queued song to play it. Queue edits do not
+  upcoming songs. A small gap separates your manual choices from the album
+  or playlist's remaining tracks. **Add to Queue** appends to the manual part;
+  **Play Next** inserts at its front. Drag a track onto the gap or a manual
+  row to move it into that part, or back below the gap to make it automatic.
+  Starting another album or playlist plays the selected track immediately,
+  keeps pending manual choices next, and replaces the automatic remainder.
+  Played, skipped, removed and cleared manual entries are not carried over.
+  Double-click a queued song to play it. Queue edits do not
   modify saved playlists. Manually ordering a shuffled queue keeps the
   displayed order and switches shuffle off.
 - **Song menus**: right-click a song for Play Next, Add to Queue, Go to Album,

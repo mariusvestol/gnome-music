@@ -586,7 +586,7 @@ class RadioTests(unittest.TestCase):
             self.assertEqual(toolbar._play_pause_image.props.icon_name,
                              'media-playback-stop-symbolic')
             self.assertEqual(panel._now_label.props.label, 'Music on Hold')
-            self.assertEqual(len(panel._entries), 2)
+            self.assertEqual(len([e for e in panel._entries if e.song]), 2)
             # Use the same MPRIS handlers without registering a desktop name.
             mpris = MPRIS.__new__(MPRIS)
             mpris._player = self.player

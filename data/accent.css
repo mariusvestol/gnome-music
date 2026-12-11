@@ -75,6 +75,12 @@ rubberband {
   border-color: @accent_color;
 }
 
+/* Children supply queue spacing, including the small manual/automatic gap. */
+.queue-panel listview > row {
+  min-height: 0;
+  padding: 0 2px;
+}
+
 label.accent,
 button.accent:not(:checked),
 button.link,

@@ -42,6 +42,9 @@ class QueuePlayer(GObject.Object):
     def queue_songs(self):
         return self.songs
 
+    def manual_queue_songs(self):
+        return []
+
 
 class MemoryTests(unittest.TestCase):
     def setUp(self):
@@ -165,8 +168,8 @@ class MemoryTests(unittest.TestCase):
             player=player, coremodel=None, window=Mock()))
         panel = QueuePanel(app, app.props.window)
         current = panel._current_contents.get_first_child()
-        first = panel._entries[0]
-        last = panel._entries[4]
+        first = panel._entries[1]
+        last = panel._entries[5]
         changes = []
         panel._entries.connect('items-changed', lambda obj, *change: changes.append(change))
         player.emit('queue-changed')
@@ -175,10 +178,10 @@ class MemoryTests(unittest.TestCase):
         self.assertIs(panel._current_contents.get_first_child(), current)
         player.songs[2], player.songs[3] = player.songs[3], player.songs[2]
         player.emit('queue-changed')
-        self.assertEqual(changes, [(1, 2, 2)])
-        self.assertIs(panel._entries[0], first)
-        self.assertIs(panel._entries[4], last)
-        self.assertEqual([e.song for e in panel._entries], player.songs[1:])
+        self.assertEqual(changes, [(2, 2, 2)])
+        self.assertIs(panel._entries[1], first)
+        self.assertIs(panel._entries[5], last)
+        self.assertEqual([e.song for e in panel._entries if e.song], player.songs[1:])
         player.songs = player.songs[:1]
         player.emit('queue-changed')
         self.assertEqual(panel._entries.get_n_items(), 0)
@@ -201,13 +204,13 @@ class MemoryTests(unittest.TestCase):
         try:
             host.present()
             spin(.1)
-            row = panel._list.get_first_child().get_first_child()
+            row = panel._list.get_first_child().get_next_sibling().get_first_child()
             button = row.get_last_child()
             self.assertIsInstance(button, Gtk.MenuButton)
             button.popup()
             self.assertTrue(row.activate_action('queue.remove', None))
             self.assertEqual(len(player.songs), 3)
             self.assertTrue(spin(1, lambda: len(player.songs) == 2))
-            self.assertEqual([e.song for e in panel._entries], expected)
+            self.assertEqual([e.song for e in panel._entries if e.song], expected)
         finally:
             host.destroy()

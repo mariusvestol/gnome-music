@@ -10,9 +10,10 @@ from gnomemusic.widgets.playlistdialog import PlaylistDialog
 
 
 class QueueEntry(GObject.GObject):
-    def __init__(self, song):
+    def __init__(self, song, manual=False):
         super().__init__()
         self.song = song
+        self.manual = manual
 
 
 class QueuePanel(Gtk.Box):
@@ -112,19 +113,32 @@ class QueuePanel(Gtk.Box):
         return box
 
     def _position(self, entry):
+        if entry.song is None:
+            first = (self._player.props.position + 1
+                     if self._player.props.queue_song else 0)
+            return first + len(self._player.manual_queue_songs())
         return next((i for i, song in enumerate(self._player.queue_songs())
                      if song is entry.song), -1)
 
     def _activate(self, widget, index):
-        self._player.play_queue_position(self._position(self._entries[index]))
+        if self._entries[index].song is not None:
+            self._player.play_queue_position(
+                self._position(self._entries[index]))
 
     def _setup_row(self, factory, item):
         row = Gtk.Box(spacing=4, margin_start=6, margin_end=6,
                       margin_top=6, margin_bottom=6)
         item.props.child = row
+        item._queue_menu = None
         drag = Gtk.DragSource(actions=Gdk.DragAction.MOVE)
-        drag.connect('prepare', lambda *_: Gdk.ContentProvider.new_for_value(
-            item.props.item) if item.props.item else None)
+
+        def prepare(*args):
+            entry = item.props.item
+            if entry is not None and entry.song is not None:
+                return Gdk.ContentProvider.new_for_value(entry)
+            return None
+
+        drag.connect('prepare', prepare)
         row.add_controller(drag)
         drop = Gtk.DropTarget.new(QueueEntry, Gdk.DragAction.MOVE)
         drop.connect('drop', self._drop, item)
@@ -136,6 +150,14 @@ class QueuePanel(Gtk.Box):
     def _bind_row(self, factory, item):
         entry = item.props.item
         row = item.props.child
+        boundary = entry.song is None
+        item.props.activatable = not boundary
+        row.props.margin_top = 0 if boundary else 6
+        row.props.margin_bottom = 0 if boundary else 6
+        row.props.height_request = 12 if boundary else -1
+        row.props.tooltip_text = _('Add to Queue') if boundary else None
+        if boundary:
+            return
         handle = Gtk.Image(icon_name='list-drag-handle-symbolic')
         handle.add_css_class('dim-label')
         row.append(handle)
@@ -192,10 +214,21 @@ class QueuePanel(Gtk.Box):
             item._queue_menu.popup()
 
     def _drop(self, target, source, x, y, item):
-        if not item.props.item:
+        if not item.props.item or source.song is None:
             return False
-        self._player.move_queue_song(
-            self._position(source), self._position(item.props.item))
+        destination = item.props.item
+        if self._position(source) < 0 or self._position(destination) < 0:
+            return False
+
+        def move():
+            # GTK must finish the drop before its source/destination rows are
+            # recycled. Resolve occurrences again in case playback advanced.
+            self._player.move_queue_song(
+                self._position(source), self._position(destination),
+                manual=destination.manual)
+            return GLib.SOURCE_REMOVE
+
+        GLib.idle_add(move)
         return True
 
     def _move(self, entry, delta):
@@ -222,20 +255,34 @@ class QueuePanel(Gtk.Box):
         self._current_box.props.visible = current is not None
         first = self._player.props.position + 1 if current else 0
         upcoming = self._player.queue_songs()[first:]
+        manual = self._player.manual_queue_songs()
+        manual_ids = {id(song) for song in manual}
+        automatic = [song for song in upcoming if id(song) not in manual_ids]
+        # A small gap separates the two parts. When the manual part is empty,
+        # the same gap at the top remains a drop target for the first addition.
+        items = [(song, True) for song in manual]
+        if automatic:
+            items.append((None, True))
+            items.extend((song, False) for song in automatic)
         previous = list(self._entries)
+
+        def same(old, new):
+            return old.song is new[0] and old.manual == new[1]
+
         start = 0
-        while (start < min(len(previous), len(upcoming))
-                and previous[start].song is upcoming[start]):
+        while (start < min(len(previous), len(items))
+                and same(previous[start], items[start])):
             start += 1
         end = 0
-        while (end < min(len(previous), len(upcoming)) - start
-                and previous[-1 - end].song is upcoming[-1 - end]):
+        while (end < min(len(previous), len(items)) - start
+                and same(previous[-1 - end], items[-1 - end])):
             end += 1
         removed = len(previous) - start - end
-        added = upcoming[start:len(upcoming) - end]
+        added = items[start:len(items) - end]
         if removed or added:
             self._entries.splice(
-                start, removed, [QueueEntry(song) for song in added])
+                start, removed, [QueueEntry(song, manual)
+                                 for song, manual in added])
         self._count.props.label = _('%d songs upcoming') % len(upcoming)
         self._clear.props.sensitive = bool(upcoming)
         self._stack.set_visible_child_name('queue' if upcoming else 'empty')

@@ -246,7 +246,7 @@ class QueueAudioTests(unittest.TestCase):
         toolbar, _ = self._current_controls()
         self.start()
         original = self.player.props.current_song
-        for action, index in [('enqueue', -1), ('play_next', 1)]:
+        for action, index in [('enqueue', 1), ('play_next', 1)]:
             with self.subTest(action=action):
                 toolbar._menu.props.coreobject = original
                 before = self.player.queue_songs()
@@ -327,9 +327,9 @@ class QueueAudioTests(unittest.TestCase):
     def test_play_duplicate_selects_correct_occurrence(self):
         duplicate = self.player.enqueue(self.songs[0])
         duplicate.props.validation = CoreSong.Validation.SUCCEEDED
-        self.player.play_queue_position(3)
+        self.player.play_queue_position(0)
         self.assertTrue(spin(2, lambda: self.player.props.state == Playback.PLAYING))
-        self.assertEqual(self.player.props.position, 3)
+        self.assertEqual(self.player.props.position, 0)
         self.assertIs(self.player.props.current_song, duplicate)
 
     def test_shuffle_edit_preserves_current_song(self):
@@ -340,6 +340,184 @@ class QueueAudioTests(unittest.TestCase):
         self.assertIs(self.player.props.current_song, current)
         self.assertEqual(self.player.props.repeat_mode, RepeatMode.NONE)
         self.assertEqual(self.player.props.state, Playback.PLAYING)
+
+    def test_manual_queue_is_fifo_ahead_of_album_and_play_next_is_first(self):
+        self.start()
+        original = self.player.props.current_song
+        first = self.player.enqueue(self.songs[2])
+        second = self.player.enqueue(self.songs[1])
+        urgent = self.player.enqueue(self.songs[0], play_next=True)
+        self.assertEqual(self.player.queue_songs(),
+                         [original, urgent, first, second] + self.songs[1:])
+        self.assertEqual(self.player.manual_queue_songs(), [urgent, first, second])
+        self.assertIs(self.player.props.current_song, original)
+        self.assertEqual(self.player.props.state, Playback.PLAYING)
+        self.player.next()
+        self.assertTrue(spin(2, lambda: self.player.props.current_song is urgent))
+        self.assertEqual(self.player.manual_queue_songs(), [first, second])
+        appended = self.player.enqueue(self.songs[0])
+        self.assertEqual(self.player.queue_songs(),
+                         [original, urgent, first, second, appended] + self.songs[1:])
+
+    def test_manual_order_survives_enabling_shuffle(self):
+        self.start()
+        current = self.player.props.current_song
+        first = self.player.enqueue(self.songs[2])
+        second = self.player.enqueue(self.songs[1])
+        self.player.props.repeat_mode = RepeatMode.SHUFFLE
+        self.assertEqual(self.player.queue_songs()[:3], [current, first, second])
+        self.assertEqual(self.player.manual_queue_songs(), [first, second])
+        self.assertIs(self.player.props.current_song, current)
+        self.player.next()
+        self.assertTrue(spin(2, lambda: self.player.props.current_song is first))
+        self.assertEqual(self.player.manual_queue_songs(), [second])
+        self.player.props.repeat_mode = RepeatMode.NONE
+        self.assertEqual(self.player.manual_queue_songs(), [second])
+
+    def test_previous_keeps_pending_manual_choices_ahead_of_history(self):
+        self.start()
+        first = self.player.enqueue(self.songs[2])
+        second = self.player.enqueue(self.songs[1])
+        self.player.next()
+        self.assertTrue(spin(2, lambda: self.player.props.current_song is first))
+        self.player.previous()
+        self.assertTrue(spin(2, lambda: self.player.props.current_song is self.songs[0]))
+        self.assertEqual(self.player.queue_songs()[:3],
+                         [self.songs[0], second, first])
+        self.assertEqual(self.player.manual_queue_songs(), [second])
+        self.player.next()
+        self.assertTrue(spin(2, lambda: self.player.props.current_song is second))
+
+    def test_empty_replacement_stops_old_audio_without_losing_manual_choices(self):
+        core, results, filtered = self._start_search_playback()
+        results.remove_all()
+        core.props.active_core_object = results
+        self.player.play()
+        self.assertEqual(self.player.props.state, Playback.STOPPED)
+        self.assertEqual(self.player.queue_songs(), [])
+        queued = self.player.enqueue(self.songs[2])
+        core.props.active_core_object = results
+        self.player.play()
+        self.assertTrue(spin(2, lambda: self.player.props.current_song is queued
+                             and self.player.props.state == Playback.PLAYING))
+        self.assertEqual(self.player.manual_queue_songs(), [])
+
+    def test_album_play_from_radio_starts_album_before_preserved_manual_queue(self):
+        from gnomemusic.player import PlayerPlaylist
+        from gnomemusic.radio import RadioStation
+        core, results, filtered = self._start_search_playback()
+        queued = self.player.enqueue(self.songs[2])
+        self.player.play_radio(RadioStation('local', 'Test', self.uri[0]))
+        self.assertTrue(spin(2, lambda: self.player.props.state == Playback.PLAYING))
+        source = Gio.ListStore.new(CoreSong)
+        source.splice(0, 0, self.songs[1:])
+        core._set_player_model(PlayerPlaylist.Type.ALBUM, [
+            SimpleNamespace(props=SimpleNamespace(model=source))])
+        self.player.play()
+        self.assertTrue(spin(2, lambda: self.player.props.state == Playback.PLAYING))
+        self.assertFalse(self.player.props.radio_mode)
+        self.assertIs(self.player.props.current_song.props.media, self.songs[1].props.media)
+        self.assertEqual(self.player.manual_queue_songs(), [queued])
+        self.assertIs(self.player.queue_songs()[1], queued)
+        self.assertEqual(len(self.player.queue_songs()), 3)
+
+    def test_removing_or_clearing_manual_choices_does_not_reintroduce_them(self):
+        core, results, filtered = self._start_search_playback()
+        first = self.player.enqueue(self.songs[2])
+        second = self.player.enqueue(self.songs[1])
+        self.player.remove_queue_song(1)
+        self.assertEqual(self.player.manual_queue_songs(), [second])
+        results.splice(0, len(results), self.songs[1:])
+        core.props.active_core_object = self.songs[1]
+        self.player.play(self.songs[1])
+        self.assertEqual(self.player.manual_queue_songs(), [second])
+        self.assertFalse(any(song is first for song in self.player.queue_songs()))
+        self.player.clear_queue()
+        core.props.active_core_object = self.songs[2]
+        self.player.play(self.songs[2])
+        self.assertEqual(self.player.manual_queue_songs(), [])
+        self.assertEqual(self.player.queue_songs(), list(results))
+
+    def test_manual_choices_survive_new_sources_and_skip_played_occurrences(self):
+        from gnomemusic.player import PlayerPlaylist
+        core, results, filtered = self._start_search_playback()
+        first = self.player.enqueue(self.songs[0])
+        second = self.player.enqueue(self.songs[2])
+        source = Gio.ListStore.new(CoreSong)
+        source.splice(0, 0, self.songs)
+        for kind in (PlayerPlaylist.Type.ALBUM, PlayerPlaylist.Type.PLAYLIST,
+                     PlayerPlaylist.Type.SNAPSHOT, PlayerPlaylist.Type.SEARCH_RESULT):
+            with self.subTest(kind=kind):
+                model = ([SimpleNamespace(props=SimpleNamespace(model=source))]
+                         if kind == PlayerPlaylist.Type.ALBUM else source)
+                core._set_player_model(kind, model)
+                self.player.play(self.songs[1])
+                self.assertTrue(spin(2, lambda: self.player.props.state == Playback.PLAYING))
+                queue = self.player.queue_songs()
+                self.assertEqual(len(queue), 5)
+                self.assertEqual([song.props.title for song in queue],
+                                 ['Song 0', 'Song 1', 'Song 0', 'Song 2', 'Song 2'])
+                self.assertIs(queue[2], first)
+                self.assertIs(queue[3], second)
+                self.assertIs(self.player.props.current_song, queue[1])
+                self.assertEqual(self.player.manual_queue_songs(), [first, second])
+
+        # Selecting the same track as a pending duplicate starts the source
+        # occurrence; it does not silently consume the explicitly queued one.
+        core._set_player_model(PlayerPlaylist.Type.PLAYLIST, source)
+        self.player.play(self.songs[0])
+        self.assertIsNot(self.player.props.current_song, first)
+        self.assertIs(self.player.queue_songs()[1], first)
+        self.player.next()
+        self.assertTrue(spin(2, lambda: self.player.props.current_song is first))
+        core._set_player_model(PlayerPlaylist.Type.PLAYLIST, source)
+        self.player.play(self.songs[1])
+        self.assertEqual(self.player.manual_queue_songs(), [second])
+        self.assertFalse(any(song is first for song in self.player.queue_songs()))
+        self.assertEqual(list(source), self.songs)
+        self.assertTrue(spin(2, lambda: self.player.props.state == Playback.PLAYING))
+
+    def test_dragging_to_manual_gap_preserves_song_on_source_change(self):
+        from gnomemusic.widgets.queuepanel import QueuePanel
+        core, results, filtered = self._start_search_playback()
+        self.app.props.player = self.player
+        self.app.props.window = Mock()
+        for song in self.songs:
+            song._thumbnail = 'generic'
+        panel = QueuePanel(self.app, self.app.props.window)
+        gap = panel._entries[0]
+        automatic = panel._entries[1]
+        self.assertIsNone(gap.song)
+        item = SimpleNamespace(props=SimpleNamespace(item=gap))
+        self.assertTrue(panel._drop(None, automatic, 0, 0, item))
+        self.assertEqual(self.player.manual_queue_songs(), [])
+        self.assertTrue(spin(1, lambda: len(self.player.manual_queue_songs()) == 1))
+        promoted = self.player.manual_queue_songs()[0]
+        self.assertIsNot(promoted, automatic.song)
+        self.assertIs(promoted.props.media, automatic.song.props.media)
+        results.splice(0, len(results), [self.songs[2], self.songs[0]])
+        core.props.active_core_object = self.songs[2]
+        self.player.play(self.songs[2])
+        self.assertEqual(self.player.queue_songs(),
+                         [self.songs[2], promoted, self.songs[0]])
+        self.assertEqual([entry.song for entry in panel._entries],
+                         [promoted, None, self.songs[0]])
+        # The promoted occurrence must not share playback state with a fresh
+        # source occurrence of the same song.
+        results.splice(0, len(results), [self.songs[1], self.songs[0]])
+        core.props.active_core_object = self.songs[1]
+        self.player.play(self.songs[1])
+        self.assertIs(self.player.props.current_song, self.songs[1])
+        self.assertEqual(self.player.manual_queue_songs(), [promoted])
+        self.assertEqual(promoted.props.state, SongWidget.State.UNPLAYED)
+        # Dragging back below the gap makes it part of the replaceable tail.
+        manual = panel._entries[0]
+        item.props.item = panel._entries[2]
+        self.assertTrue(panel._drop(None, manual, 0, 0, item))
+        self.assertTrue(spin(1, lambda: not self.player.manual_queue_songs()))
+        core.props.active_core_object = self.songs[1]
+        self.player.play(self.songs[1])
+        self.assertEqual(self.player.queue_songs(), list(results))
 
     def test_equalizer_live_and_replaygain_independent(self):
         self.start()
@@ -520,6 +698,16 @@ class QueueAudioTests(unittest.TestCase):
         self.assertTrue(spin(4, lambda: self.player.props.position == 1))
         self.assertIs(self.player.props.current_song, queued)
         self.assertEqual(self.player._gst_player.props.url, self.uri[2])
+
+    def test_add_to_queue_replaces_preload_then_returns_to_album(self):
+        self.start()
+        self.assertTrue(spin(3, lambda: self.player._gapless_set))
+        queued = self.player.enqueue(self.songs[2])
+        self.assertTrue(spin(4, lambda: self.player.props.current_song is queued))
+        self.assertEqual(self.player.manual_queue_songs(), [])
+        self.assertEqual(self.player._gst_player.props.url, self.uri[2])
+        self.player.next()
+        self.assertTrue(spin(2, lambda: self.player.props.current_song is self.songs[1]))
 
     def test_resume_keeps_preloaded_song_at_start(self):
         self.start()

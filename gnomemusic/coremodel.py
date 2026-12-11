@@ -67,6 +67,7 @@ class CoreModel(GObject.GObject):
     """
 
     __gsignals__ = {
+        "playlist-loading": (GObject.SignalFlags.RUN_FIRST, None, ()),
         "playlist-loaded": (GObject.SignalFlags.RUN_FIRST, None, (int,)),
         "smart-playlist-change": (GObject.SignalFlags.RUN_FIRST, None, ())
     }
@@ -239,6 +240,7 @@ class CoreModel(GObject.GObject):
         :param PlaylistType playlist_type: The type of the playlist
         :param Gio.ListStore model: The base model for the player model
         """
+        self.emit("playlist-loading")
         if model is self._previous_playlist_model:
             for song in self._playlist_model:
                 if song.props.state == SongWidget.State.PLAYING:

@@ -220,7 +220,7 @@ class AudiobookPlaybackTests(unittest.TestCase):
         original = self.player.get_position()
         queue = self.player.queue_songs()
         self.start_book(2)
-        self.player.enqueue(self.songs[1])
+        queued = self.player.enqueue(self.songs[1])
         self.assertIs(self.player.props.audiobook, self.book)
         self.player.play_radio(RadioStation('local', 'Local fixture', self.uri[1]))
         self.assertTrue(fixture.spin(2, lambda:
@@ -233,7 +233,8 @@ class AudiobookPlaybackTests(unittest.TestCase):
             self.player.props.current_song is queue[0]
             and self.player.props.state == Playback.PLAYING
             and self.player.get_position() >= original - .1))
-        self.assertEqual(self.player.queue_songs()[:len(queue)], queue)
+        self.assertEqual(self.player.queue_songs(), [queue[0], queued] + queue[1:])
+        self.assertEqual(self.player.manual_queue_songs(), [queued])
         self.assertIsNone(self.player.props.audiobook)
         self.assertFalse(self.player._gst_player._sequential)
         self.assertFalse(self.player._gst_player._active._accurate_seek)
