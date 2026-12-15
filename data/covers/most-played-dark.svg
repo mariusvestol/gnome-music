@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="ground" x2=".8" y2="1">
+      <stop stop-color="#123b45"/><stop offset="1" stop-color="#092a34"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#ground)" d="M0 0h512v512H0Z"/>
+  <path d="M0 450c172-52 324-31 512 12v50H0Z" fill="#2b5961" opacity=".08"/>
+  <path d="M32 60V32h28M452 480h28v-28" fill="none" stroke="#e5c4a2" stroke-opacity=".22" stroke-width="2"/>
+
+  <circle cx="256" cy="244" r="152" fill="#e5c4a2"/>
+  <g fill="none" stroke="#2b5961" stroke-opacity=".18" stroke-width="2">
+    <circle cx="256" cy="244" r="126"/><circle cx="256" cy="244" r="110"/>
+    <circle cx="256" cy="244" r="94"/>
+  </g>
+  <path d="M145 140 A152 152 0 0 1 360 133 L289 211 A46 46 0 0 0 223 213Z"
+        fill="#2b5961" opacity=".13"/>
+  <circle cx="256" cy="244" r="58" fill="#ad7653"/>
+  <circle cx="256" cy="244" r="7" fill="#2b5961"/>
+  <g fill="#e5c4a2">
+    <rect x="203" y="427" width="10" height="16" rx="5"/>
+    <rect x="227" y="416" width="10" height="27" rx="5"/>
+    <rect x="251" y="405" width="10" height="38" rx="5"/>
+    <rect x="275" y="416" width="10" height="27" rx="5"/>
+    <rect x="299" y="427" width="10" height="16" rx="5"/>
+  </g>
+</svg>

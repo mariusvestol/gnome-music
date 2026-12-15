@@ -4,7 +4,7 @@
 from pathlib import Path
 from uuid import uuid4
 
-from gi.repository import Gio, GLib, GObject, Gtk
+from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
 from gnomemusic.audiobookart import read_cover
 from gnomemusic.coverpaintable import CoverPaintable
@@ -12,14 +12,34 @@ from gnomemusic.librarybrowse import LibraryBrowse
 from gnomemusic.signals import connect_weak
 from gnomemusic.utils import ArtSize, DefaultIconType
 
+BUILTIN_COVERS = {
+    'MOST_PLAYED': 'most-played',
+    'NEVER_PLAYED': 'never-played',
+    'RECENTLY_PLAYED': 'recently-played',
+    'RECENTLY_ADDED': 'recently-added',
+    'FAVORITES': 'favorites',
+    'INSUFFICIENT_TAGGED': 'insufficient-tagged',
+}
+
 
 def cover_folder():
     return Path(GLib.get_user_data_dir()) / 'gnome-music-mod/playlist-covers'
 
 
-def cover_uri(settings, playlist):
+def custom_cover_uri(settings, playlist):
     return settings.get_value('playlist-covers').unpack().get(
-        LibraryBrowse.playlist_key(playlist), 'generic')
+        LibraryBrowse.playlist_key(playlist))
+
+
+def cover_uri(settings, playlist, dark=False):
+    custom = custom_cover_uri(settings, playlist)
+    if custom:
+        return custom
+    name = BUILTIN_COVERS.get(playlist.props.tag_text)
+    if playlist.props.is_smart and name:
+        mode = 'dark' if dark else 'light'
+        return f'resource:///org/gnome/Music/covers/{name}-{mode}.svg'
+    return 'generic'
 
 
 def _remove_owned(uri):
@@ -99,8 +119,10 @@ class PlaylistCover(Gtk.Image):
         self._settings = settings
         self._playlist = playlist
         self._art = _Artwork()
+        self._style = Adw.StyleManager.get_default()
         CoverPaintable.new_for_image(self, size, DefaultIconType.PLAYLIST)
         connect_weak(settings, 'changed::playlist-covers', self._refresh)
+        connect_weak(self._style, 'notify::dark', self._refresh)
 
     def do_map(self):
         Gtk.Image.do_map(self)
@@ -112,7 +134,8 @@ class PlaylistCover(Gtk.Image):
 
     def _refresh(self, *args):
         if self.get_mapped():
-            uri = cover_uri(self._settings, self._playlist)
+            uri = cover_uri(self._settings, self._playlist,
+                            self._style.props.dark)
             if uri != self._art.props.thumbnail:
                 # Cancel an old decode before publishing a replacement or
                 # placeholder, so a late result cannot restore removed art.

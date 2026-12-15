@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="ground" x2=".8" y2="1">
+      <stop stop-color="#234b53"/><stop offset="1" stop-color="#10333e"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#ground)" d="M0 0h512v512H0Z"/>
+  <path d="M0 450c172-52 324-31 512 12v50H0Z" fill="#38717a" opacity=".08"/>
+  <path d="M32 60V32h28M452 480h28v-28" fill="none" stroke="#e5c7a5" stroke-opacity=".22" stroke-width="2"/>
+
+  <circle cx="205" cy="253" r="125" fill="#b6845d" opacity=".55"/>
+  <circle cx="296" cy="253" r="125" fill="#e5c7a5"/>
+  <g fill="none" stroke="#38717a" stroke-opacity=".2" stroke-width="2">
+    <circle cx="296" cy="253" r="101"/><circle cx="296" cy="253" r="85"/>
+  </g>
+  <circle cx="296" cy="253" r="45" fill="#b6845d"/>
+  <circle cx="296" cy="253" r="6" fill="#38717a"/>
+  <path d="M144 400c68 38 160 35 226-6" fill="none" stroke="#e5c7a5"
+        stroke-width="5" stroke-linecap="round"/>
+  <path d="m353 389 20 3-6 20" fill="none" stroke="#e5c7a5" stroke-width="5"
+        stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

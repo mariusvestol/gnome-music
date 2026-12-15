@@ -33,7 +33,7 @@ from gnomemusic.librarybrowse import genre_labels
 from gnomemusic.signals import connect_weak
 from gnomemusic.widgets.playlistgenredialog import PlaylistGenreDialog
 from gnomemusic.playlistart import (
-    PlaylistCover, cover_uri, import_cover, set_cover)
+    PlaylistCover, custom_cover_uri, import_cover, set_cover)
 from gnomemusic.utils import ArtSize
 
 
@@ -160,8 +160,8 @@ class PlaylistControls(Gtk.Box):
 
     def _cover_changed(self, *args):
         self._remove_cover_action.props.enabled = (
-            self._playlist is not None and cover_uri(
-                self._application.props.settings, self._playlist) != 'generic')
+            self._playlist is not None and bool(custom_cover_uri(
+                self._application.props.settings, self._playlist)))
 
     def _edit_genres(self, *args):
         self._genre_dialog = PlaylistGenreDialog(self._library, self._playlist)

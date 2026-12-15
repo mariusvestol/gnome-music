@@ -14,7 +14,9 @@ from gnomemusic.coredisc import CoreDisc
 from gnomemusic.views.homeview import HomeView
 from gnomemusic.widgets.albumwidget import AlbumWidget
 from gnomemusic.librarybrowse import LibraryBrowse
-from gnomemusic.playlistart import PlaylistCover, cover_uri, import_cover, set_cover
+from gnomemusic.playlistart import (
+    BUILTIN_COVERS, PlaylistCover, cover_uri, import_cover, set_cover)
+from gnomemusic.widgets.playlistcontrols import PlaylistControls
 from gnomemusic.views.libraryview import LibraryView
 from gnomemusic.widgets.favoritebutton import FavoriteButton
 from gnomemusic.widgets.playlistnavigationpage import PlaylistNavigationPage
@@ -208,6 +210,70 @@ class LibraryFeaturesTests(unittest.TestCase):
         self.assertTrue(all(reference() is None for reference in references))
         self.library.set_favorite_genre(group, True)
         self.groups()
+
+    def test_smart_covers_follow_theme_and_custom_images_take_priority(self):
+        style = Adw.StyleManager.get_default()
+        previous = style.props.color_scheme
+        host = Gtk.Box()
+        window = Gtk.Window(child=host)
+        covers = []
+        try:
+            for tag in BUILTIN_COVERS:
+                playlist = self.playlist(tag)
+                playlist.props.is_smart = True
+                playlist.props.tag_text = tag
+                image = PlaylistCover(self.settings, playlist)
+                covers.append((playlist, image))
+                host.append(image)
+            window.present()
+            for scheme, dark in ((Adw.ColorScheme.FORCE_LIGHT, False),
+                                 (Adw.ColorScheme.FORCE_DARK, True)):
+                style.props.color_scheme = scheme
+                self.assertTrue(spin(4, lambda: all(
+                    image.props.paintable._texture is not None
+                    for _, image in covers)))
+                for playlist, image in covers:
+                    self.assertEqual(image._art.props.thumbnail,
+                                     cover_uri(self.settings, playlist, dark))
+                    self.assertTrue(image._art.props.thumbnail.endswith(
+                        '-dark.svg' if dark else '-light.svg'))
+                    self.assertLessEqual(image.props.paintable._texture.get_width(),
+                                         192 * image.get_scale_factor())
+                    self.assertIsNone(playlist._model)
+            playlist, image = covers[0]
+            controls = PlaylistControls()
+            controls.props.application = self.app
+            controls.props.playlist = playlist
+            self.assertFalse(controls._remove_cover_action.props.enabled)
+            self.assertTrue(self._import(playlist, self._image()))
+            custom = cover_uri(self.settings, playlist)
+            self.assertTrue(spin(4, lambda: image.props.paintable._texture is not None))
+            self.assertTrue(controls._remove_cover_action.props.enabled)
+            texture = image.props.paintable._texture
+            style.props.color_scheme = Adw.ColorScheme.FORCE_LIGHT
+            self.assertEqual(image._art.props.thumbnail, custom)
+            self.assertIs(image.props.paintable._texture, texture)
+            controls._remove_cover_action.activate(None)
+            self.assertTrue(spin(4, lambda: image.props.paintable._texture is not None))
+            self.assertTrue(image._art.props.thumbnail.endswith('-light.svg'))
+            self.assertFalse(controls._remove_cover_action.props.enabled)
+            host.remove(image)
+            style.props.color_scheme = Adw.ColorScheme.FORCE_DARK
+            self.assertIsNone(image.props.paintable.props.coreobject)
+            self.assertIsNone(image.props.paintable._texture)
+            host.append(image)
+            self.assertTrue(spin(4, lambda: image.props.paintable._texture is not None))
+            self.assertTrue(image._art.props.thumbnail.endswith('-dark.svg'))
+            ordinary = self.playlist('ordinary', 'Most Played')
+            ordinary.props.tag_text = 'MOST_PLAYED'
+            self.assertEqual(cover_uri(self.settings, ordinary), 'generic')
+            ordinary.props.is_smart = True
+            ordinary.props.tag_text = 'UNKNOWN'
+            self.assertEqual(cover_uri(self.settings, ordinary), 'generic')
+        finally:
+            window.destroy()
+            style.props.color_scheme = previous
+            spin(.1)
 
     def test_two_playlist_pages_have_independent_actions_and_release_on_pop(self):
         first, second = self.playlist('one'), self.playlist('two')

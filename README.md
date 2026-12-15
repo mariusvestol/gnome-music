@@ -26,7 +26,11 @@ the existing GTK/libadwaita interface and adds:
   choose **… → Change Image** to pick a local JPEG/PNG (up to 8 MiB and
   36 megapixels). Music saves a square thumbnail up to 512 pixels in
   `~/.local/share/gnome-music-mod/playlist-covers`; the original is untouched.
-  **Remove Image** restores the placeholder. Covers and genre labels stay
+  Automatic playlists have built-in vector covers in matching light/dark
+  palettes. They load locally at display size, using the existing artwork
+  cache; no downloads or background jobs are needed. A chosen image takes
+  priority. **Remove Image** restores the built-in cover (or the placeholder
+  for a custom playlist). Covers and genre labels stay
   with a playlist when it is renamed. Use **+** in Library → Playlists to
   create a playlist, and **… → Genres** to choose multiple genre labels.
   Home's **Discover Artists → See All**, **Less Played → See All** and
