@@ -133,7 +133,13 @@ class CoverPaintable(GObject.GObject, Gdk.Paintable):
                 Graphene.Point().init(
                     (w / 2) - (w * (i_s / 2)), (h / 2) - (h * (i_s / 2))))
             snapshot.push_opacity(0.7)
-            icon_pt.snapshot(snapshot, w * i_s, h * i_s)
+            if (self._icon_type == DefaultIconType.RADIO
+                    and widget is not None
+                    and isinstance(icon_pt, Gtk.SymbolicPaintable)):
+                icon_pt.snapshot_symbolic(
+                    snapshot, w * i_s, h * i_s, [widget.get_color()])
+            else:
+                icon_pt.snapshot(snapshot, w * i_s, h * i_s)
             snapshot.pop()
 
         snapshot.pop()
@@ -205,6 +211,10 @@ class CoverPaintable(GObject.GObject, Gdk.Paintable):
 
     def _on_texture_cache(
             self, texture_cache: TextureCache, texture: Gdk.Texture) -> None:
+        self.set_texture(texture)
+
+    def set_texture(self, texture: Optional[Gdk.Texture]) -> None:
+        """Display an already decoded image, or the default icon for None."""
         if texture == self._texture:
             return
 

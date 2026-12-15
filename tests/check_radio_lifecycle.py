@@ -43,7 +43,9 @@ def check():
         window.set_default_size(390, 650)
         assert fixture.spin(2, lambda: window._compact_navigation.props.visible)
         assert not window._switcher_bar.props.visible
-        window.views[View.RADIO]._play_button.emit('clicked')
+        window.views[View.RADIO]._station_card.emit('clicked')
+        page = window.props.navigation_view.props.visible_page
+        page._play_button.emit('clicked')
         offline = sys.argv[-1] == 'offline'
         if offline:
             assert fixture.spin(6, lambda: player.props.state == Playback.STOPPED)
@@ -51,7 +53,7 @@ def check():
             assert player.props.radio_metadata is None
         else:
             assert fixture.spin(6, lambda: player.props.state == Playback.PLAYING)
-        assert not window.views[View.RADIO]._resume_button.props.visible
+        assert not page._resume_button.props.visible
         volume = window._player_toolbar._volume_control
         volume._menu.popup()
         assert fixture.spin(1, volume._menu.props.popover.get_mapped)

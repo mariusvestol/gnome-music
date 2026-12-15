@@ -178,6 +178,20 @@ menubutton.book-speed > button {
 .genre-songs, .genre-songs > row > row {
   background-color: transparent;
 }
+.favorite-songs-frame {
+  border-radius: 10px;
+  border: 1px solid alpha(@window_fg_color, 0.08);
+}
+.favorite-songs-list {
+  background-color: alpha(@window_fg_color, 0.025);
+}
+.favorite-songs-list > row {
+  padding: 0 12px;
+  min-height: 52px;
+}
+.favorite-songs-list > row > row {
+  background-color: transparent;
+}
 
 
 .home-genre, .home-album {

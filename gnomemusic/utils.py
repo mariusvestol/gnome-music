@@ -57,6 +57,7 @@ class DefaultIconType(Enum):
     ALBUM = "folder-music-symbolic"
     ARTIST = "music-artist-symbolic"
     PLAYLIST = "view-list-symbolic"
+    RADIO = "music-radio-symbolic"
 
 
 class SongStateIcon(Enum):

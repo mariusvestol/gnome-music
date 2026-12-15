@@ -22,6 +22,8 @@ the existing GTK/libadwaita interface and adds:
   on its detail page to save it independently. Album favorites use the album
   title and artist rather than temporary index IDs. Choices stay local and
   survive restarts without changing audio files.
+  Favorite Songs has its own theme-aware cover and a centered song list,
+  with sorting and the usual song actions. Long lists remain virtualized.
   Playlists use an album-style cover grid and detail page. Click the cover or
   choose **… → Change Image** to pick a local JPEG/PNG (up to 8 MiB and
   36 megapixels). Music saves a square thumbnail up to 512 pixels in
@@ -58,6 +60,9 @@ the existing GTK/libadwaita interface and adds:
   Alt+4 open Home, Library, Radio and Audiobooks respectively.
 - **Radio**: listen to NRJ France from the Radio tab (Alt+3), or from
   **Listen to Radio** when the library is empty or Tracker is unavailable.
+  Stations appear as album-style cards. Open a card for playback controls
+  and current song information; browsing alone never connects to a stream.
+  Covers have rounded corners, with the radio icon when no image is available.
   Play connects to the live broadcast; Stop disconnects. Pause on a media
   key also disconnects, and Play rejoins the current broadcast.
   **Resume Music** returns to the previous local song and position, with

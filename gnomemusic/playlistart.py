@@ -113,16 +113,29 @@ class _Artwork(GObject.Object):
     thumbnail = GObject.Property(type=str, default='generic')
 
 
-class PlaylistCover(Gtk.Image):
-    def __init__(self, settings, playlist, size=ArtSize.MEDIUM):
+class BuiltinCover(Gtk.Image):
+    """Theme-aware local artwork, decoded only while it is visible."""
+
+    def __init__(self, name, size=ArtSize.MEDIUM):
         super().__init__(width_request=size.width, height_request=size.height)
-        self._settings = settings
-        self._playlist = playlist
+        self._name = name
         self._art = _Artwork()
         self._style = Adw.StyleManager.get_default()
+        self._size = size
         CoverPaintable.new_for_image(self, size, DefaultIconType.PLAYLIST)
-        connect_weak(settings, 'changed::playlist-covers', self._refresh)
         connect_weak(self._style, 'notify::dark', self._refresh)
+
+    def set_art_size(self, size):
+        if size == self._size:
+            return
+        self._size = size
+        self.set_size_request(size.width, size.height)
+        CoverPaintable.new_for_image(self, size, DefaultIconType.PLAYLIST)
+        self._refresh()
+
+    def _cover_uri(self):
+        mode = 'dark' if self._style.props.dark else 'light'
+        return f'resource:///org/gnome/Music/covers/{self._name}-{mode}.svg'
 
     def do_map(self):
         Gtk.Image.do_map(self)
@@ -134,11 +147,22 @@ class PlaylistCover(Gtk.Image):
 
     def _refresh(self, *args):
         if self.get_mapped():
-            uri = cover_uri(self._settings, self._playlist,
-                            self._style.props.dark)
+            uri = self._cover_uri()
             if uri != self._art.props.thumbnail:
                 # Cancel an old decode before publishing a replacement or
                 # placeholder, so a late result cannot restore removed art.
                 self.props.paintable.props.coreobject = None
                 self._art.props.thumbnail = uri
             self.props.paintable.props.coreobject = self._art
+
+
+class PlaylistCover(BuiltinCover):
+    def __init__(self, settings, playlist, size=ArtSize.MEDIUM):
+        self._settings = settings
+        self._playlist = playlist
+        super().__init__(None, size)
+        connect_weak(settings, 'changed::playlist-covers', self._refresh)
+
+    def _cover_uri(self):
+        return cover_uri(
+            self._settings, self._playlist, self._style.props.dark)
