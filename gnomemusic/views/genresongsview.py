@@ -16,11 +16,12 @@ class GenreSongsView(Adw.Bin):
     title = GObject.Property(type=str, default=_('Songs'))
     icon_name = GObject.Property(type=str, default='folder-music-symbolic')
 
-    def __init__(self, application, library):
+    def __init__(self, application, library, songs=None, title=None):
         super().__init__(name='genre-songs')
         self._app = application
         self._library = library
         self._selected_key = None
+        self._fixed_songs = songs
         self._compact = False
         self._rows = set()
         self._sorter = Gtk.CustomSorter.new(self._compare)
@@ -28,8 +29,10 @@ class GenreSongsView(Adw.Bin):
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16,
                        margin_top=24, margin_bottom=16,
                        margin_start=24, margin_end=24)
-        body.append(label(_('Songs'), 'title-1'))
-        description = label(_('Browse songs by genre.'),
+        body.append(label(title or _('Songs'), 'title-1'))
+        description = label((_('Songs you’ve starred, all in one place.')
+                             if songs is not None
+                             else _('Browse songs by genre.')),
                             'dim-label')
         description.props.wrap = True
         body.append(description)
@@ -38,6 +41,7 @@ class GenreSongsView(Adw.Bin):
             model=library.genres, hexpand=True, enable_search=True,
             expression=Gtk.PropertyExpression.new(Genre, None, 'name'))
         self._genre.props.tooltip_text = _('Genre')
+        self._genre.props.visible = songs is None
         self._genre.connect('notify::selected-item', self._genre_changed)
         controls.append(self._genre)
         self._play = Gtk.Button(icon_name='media-playback-start-symbolic',
@@ -79,7 +83,11 @@ class GenreSongsView(Adw.Bin):
         self.props.child = responsive
         connect_weak(self._songs, 'items-changed', self._update_count)
         connect_weak(library, 'changed', self._library_changed)
-        self.select_genre(None)
+        if songs is not None:
+            self._songs.props.model = songs
+            self._update_count()
+        else:
+            self.select_genre(None)
 
     def select_genre(self, key):
         self._selected_key = key
@@ -89,7 +97,7 @@ class GenreSongsView(Adw.Bin):
         self._genre_changed()
 
     def _genre_changed(self, *args):
-        if self._library.refreshing:
+        if self._library.refreshing or self._fixed_songs is not None:
             return
         group = self._genre.props.selected_item
         if group is None:
@@ -99,7 +107,8 @@ class GenreSongsView(Adw.Bin):
         self._update_count()
 
     def _library_changed(self, *args):
-        self.select_genre(self._selected_key)
+        if self._fixed_songs is None:
+            self.select_genre(self._selected_key)
         self._sort_changed()
 
     def _sort_changed(self, *args):

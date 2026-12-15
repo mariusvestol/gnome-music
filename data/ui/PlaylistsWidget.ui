@@ -3,29 +3,26 @@
   <template class="PlaylistsWidget" parent="GtkBox">
     <property name="orientation">vertical</property>
     <child>
-      <object class="AdwClamp">
-        <property name="maximum-size">1000</property>
-        <child>
-          <object class="PlaylistControls" id="_pl_ctrls">
-          </object>
-        </child>
-      </object>
-    </child>
-    <child>
-      <object class="GtkScrolledWindow" id="playlist-container">
+      <object class="GtkScrolledWindow">
         <property name="vexpand">True</property>
+        <property name="hscrollbar-policy">never</property>
         <child>
           <object class="AdwClamp">
-            <property name="maximum-size">1000</property>
-            <property name="valign">start</property>
+            <property name="maximum-size">1100</property>
             <child>
-              <object class="GtkListBox" id="_songs_list">
-                <property name="margin-bottom">20</property>
-                <property name="margin-top">20</property>
-                <signal name="row-activated" handler="_on_song_activated" swapped="no"/>
-                <style>
-                  <class name="boxed-list"/>
-                </style>
+              <object class="GtkBox">
+                <property name="orientation">vertical</property>
+                <property name="spacing">28</property>
+                <property name="margin-start">24</property>
+                <property name="margin-end">24</property>
+                <property name="margin-bottom">32</property>
+                <child><object class="PlaylistControls" id="_pl_ctrls"/></child>
+                <child>
+                  <object class="GtkListBox" id="_songs_list">
+                    <signal name="row-activated" handler="_on_song_activated" swapped="no"/>
+                    <style><class name="boxed-list"/></style>
+                  </object>
+                </child>
               </object>
             </child>
           </object>

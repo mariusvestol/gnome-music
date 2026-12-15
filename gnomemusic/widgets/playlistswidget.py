@@ -24,8 +24,10 @@
 
 from __future__ import annotations
 import typing
+import weakref
 
 from gi.repository import GObject, Gtk
+from gnomemusic.signals import connect_weak, weak_callback
 
 from gnomemusic.widgets.playlistcontrols import PlaylistControls  # noqa: F401
 from gnomemusic.widgets.songwidget import SongWidget
@@ -34,7 +36,8 @@ if typing.TYPE_CHECKING:
     from gnomemusic.application import Application
     from gnomemusic.coresong import CoreSong
     from gnomemusic.grilowrappers.grltrackerplaylists import Playlist
-    from gnomemusic.views.playlistsview import PlaylistsView
+    from gnomemusic.widgets.playlistnavigationpage import (
+        PlaylistNavigationPage)
 
 
 @Gtk.Template(resource_path="/org/gnome/Music/ui/PlaylistsWidget.ui")
@@ -48,11 +51,11 @@ class PlaylistsWidget(Gtk.Box):
 
     def __init__(
             self, application: Application,
-            playlists_view: PlaylistsView) -> None:
+            playlists_view: PlaylistNavigationPage) -> None:
         """Initialize the PlaylistsWidget.
 
         :param Application application: The application object
-        :param PlaylistsView playlists_view: The parent view
+        :param PlaylistNavigationPage playlists_view: The parent view
         """
         super().__init__()
 
@@ -60,25 +63,29 @@ class PlaylistsWidget(Gtk.Box):
         self._window = application.props.window
         self._coremodel = application.props.coremodel
         self._player = application.props.player
-        self._playlists_view = playlists_view
+        self._playlists_view = weakref.proxy(playlists_view)
+        self._compact = False
 
-        self._playlists_view.connect(
-            "notify::current-playlist", self._on_current_playlist_changed)
+        connect_weak(
+            self._playlists_view, "notify::current-playlist",
+            self._on_current_playlist_changed)
 
         self._pl_ctrls.props.application = application
 
-        playlist_play_action = self._window.lookup_action("playlist_play")
-        playlist_play_action.connect("activate", self._on_play_playlist)
+        connect_weak(self._pl_ctrls._play_action,
+                     "activate", self._on_play_playlist)
 
-        self._coremodel.connect(
-            "smart-playlist-change", self._on_smart_playlist_change)
+        connect_weak(
+            self._coremodel, "smart-playlist-change",
+            self._on_smart_playlist_change)
 
     def _on_current_playlist_changed(self, playlists_view, value):
         """Update view with content from selected playlist"""
         playlist = self._playlists_view.props.current_playlist
 
         self._songs_list.bind_model(
-            playlist.props.model, self._create_song_widget, playlist)
+            playlist.props.model, weak_callback(self._create_song_widget),
+            playlist)
         if playlist.props.is_smart:
             playlist.update()
 
@@ -89,6 +96,7 @@ class PlaylistsWidget(Gtk.Box):
         can_dnd = not playlist.props.is_smart
         song_widget = SongWidget(coresong, can_dnd, True)
         song_widget.props.show_song_number = False
+        self._size_row(song_widget)
         song_widget.props.menu = SongWidgetMenu(
             self._application, song_widget, playlist)
 
@@ -96,6 +104,20 @@ class PlaylistsWidget(Gtk.Box):
             song_widget.connect("widget_moved", self._on_song_widget_moved)
 
         return song_widget
+
+    @GObject.Property(type=bool, default=False)
+    def compact(self):
+        return self._compact
+
+    @compact.setter  # type: ignore
+    def compact(self, compact):
+        self._compact = compact
+        for row in self._songs_list:
+            self._size_row(row)
+
+    def _size_row(self, row):
+        row._artist_box.props.visible = not self._compact
+        row._album_label.props.visible = not self._compact
 
     @Gtk.Template.Callback()
     def _on_song_activated(

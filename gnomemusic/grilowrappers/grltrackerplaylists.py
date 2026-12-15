@@ -262,7 +262,7 @@ class GrlTrackerPlaylists(GObject.GObject):
 
         A smart playlist needs to be updated in two cases:
         * it is being played (active_playlist)
-        * it is visible in PlaylistsView
+        * its playlist detail page is open
         """
         active_core_object = self._coremodel.props.active_core_object
         if (isinstance(active_core_object, Playlist)

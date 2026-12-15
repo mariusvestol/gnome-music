@@ -33,7 +33,7 @@ from gnomemusic.utils import View
 from gnomemusic.views.albumsview import AlbumsView
 from gnomemusic.views.artistsview import ArtistsView
 from gnomemusic.views.searchview import SearchView
-from gnomemusic.views.playlistsview import PlaylistsView
+from gnomemusic.views.libraryview import LibraryView
 from gnomemusic.views.homeview import HomeView
 from gnomemusic.views.genresview import GenresView
 from gnomemusic.views.radioview import RadioView
@@ -84,6 +84,7 @@ class Window(Adw.ApplicationWindow):
 
         self._startup_timeout_id = 0
         self._library_browse = None
+        self._collection_pages = {}
         self._setup_view()
         from gnomemusic.widgets.queuepanel import QueuePanel
         self._sidebar_stack = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
@@ -142,11 +143,34 @@ class Window(Adw.ApplicationWindow):
     def show_library(self, name):
         self._search.props.search_mode_active = False
         self._navigation_view.replace_with_tags(['mainview'])
-        self._stack.props.visible_child_name = name
+        if name in ('playlists', 'favorite-songs', 'favorite-albums',
+                    'favorite-genres'):
+            self._stack.props.visible_child_name = 'library'
+            section = {'favorite-songs': 'songs', 'favorite-albums': 'albums',
+                       'favorite-genres': 'genres'}.get(name, name)
+            self.views[View.LIBRARY].select(section)
+        elif name in ('albums', 'artists', 'genres'):
+            if name not in self._collection_pages:
+                index = {'albums': View.ALBUM, 'artists': View.ARTIST,
+                         'genres': View.GENRE}[name]
+                if index == View.ARTIST and self.views[index] is None:
+                    self.views[index] = ArtistsView(self._app)
+                view = self.views[index]
+                toolbar = Adw.ToolbarView(content=view)
+                toolbar.add_top_bar(Adw.HeaderBar())
+                self._collection_pages[name] = Adw.NavigationPage(
+                    title=view.props.title, child=toolbar)
+            self._navigation_view.push(self._collection_pages[name])
+        else:
+            self._stack.props.visible_child_name = name
 
     def show_playlist(self, playlist):
-        self.show_library('playlists')
-        self.views[View.PLAYLIST].select_playlist(playlist)
+        if playlist.props.tag_text == 'FAVORITES':
+            self.show_library('favorite-songs')
+            return
+        from gnomemusic.widgets.playlistnavigationpage import (
+            PlaylistNavigationPage)
+        self._navigation_view.push(PlaylistNavigationPage(self._app, playlist))
 
     def show_genre(self, key):
         if key is None:
@@ -340,8 +364,8 @@ class Window(Adw.ApplicationWindow):
         self._app.props.coremodel.notify("songs-available")
 
     def _switch_to_player_view(self):
-        # All views are created together, so if the album view is
-        # already initialized, assume the rest are as well.
+        # Library and search are initialized together. Artists stay lazy
+        # so opening Home does not load the first artist's album details.
         if self.views[View.ALBUM] is not None:
             return
 
@@ -349,8 +373,7 @@ class Window(Adw.ApplicationWindow):
         self._library_browse = LibraryBrowse(self._app)
         self.views[View.HOME] = HomeView(self._app, self._library_browse)
         self.views[View.ALBUM] = AlbumsView(self._app)
-        self.views[View.ARTIST] = ArtistsView(self._app)
-        self.views[View.PLAYLIST] = PlaylistsView(self._app)
+        self.views[View.LIBRARY] = LibraryView(self._app, self._library_browse)
         self.views[View.GENRE] = GenresView(self._app, self._library_browse)
 
         self._search_view = SearchView(self._app)
@@ -369,7 +392,8 @@ class Window(Adw.ApplicationWindow):
             view = self.views[index]
             if view.get_parent() is not None:
                 self._stack.remove(view)
-        for i in self.views:
+        for index in (View.HOME, View.LIBRARY, View.RADIO, View.AUDIOBOOK):
+            i = self.views[index]
             if i.props.title:
                 stackpage = self._stack.add_titled(
                     i, i.props.name, i.props.title)
@@ -410,8 +434,9 @@ class Window(Adw.ApplicationWindow):
 
         # Ctrl+<KEY>
         search_active = self._search.props.search_mode_active
-        playlists = self.views[View.PLAYLIST]
-        can_search = playlists is not None and not playlists.rename_active
+        page = self._navigation_view.props.visible_page
+        can_search = (self.views[View.ALBUM] is not None
+                      and not getattr(page, 'rename_active', False))
         if control_mask == modifiers:
             # Open search bar on Ctrl + F
             if (keyval == Gdk.KEY_f
@@ -445,16 +470,10 @@ class Window(Adw.ApplicationWindow):
             if keyval in [Gdk.KEY_1, Gdk.KEY_KP_1]:
                 self._switch_to_view("home")
             if keyval in [Gdk.KEY_2, Gdk.KEY_KP_2]:
-                self._switch_to_view("albums")
+                self._switch_to_view("library")
             if keyval in [Gdk.KEY_3, Gdk.KEY_KP_3]:
-                self._switch_to_view("artists")
-            if keyval in [Gdk.KEY_4, Gdk.KEY_KP_4]:
-                self._switch_to_view("playlists")
-            if keyval in [Gdk.KEY_5, Gdk.KEY_KP_5]:
-                self._switch_to_view("genres")
-            if keyval in [Gdk.KEY_6, Gdk.KEY_KP_6]:
                 self._show_radio()
-            if keyval in [Gdk.KEY_7, Gdk.KEY_KP_7]:
+            if keyval in [Gdk.KEY_4, Gdk.KEY_KP_4]:
                 self._show_audiobooks()
         # No modifier
         else:
@@ -471,12 +490,12 @@ class Window(Adw.ApplicationWindow):
             if keyval == Gdk.KEY_AudioNext:
                 self._player.next()
 
-            active_view_stack_name = self._stack.props.visible_child_name
+            from gnomemusic.widgets.playlistnavigationpage import (
+                PlaylistNavigationPage)
             if (keyval == Gdk.KEY_Delete
-                    and self._is_main_view_active()
-                    and active_view_stack_name == "playlists"
+                    and isinstance(page, PlaylistNavigationPage)
                     and can_search):
-                self.activate_action("playlist_delete", None)
+                page.widget._pl_ctrls._delete_action.activate(None)
 
             # Close the search bar after Esc is pressed
             if keyval == Gdk.KEY_Escape:

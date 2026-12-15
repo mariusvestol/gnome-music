@@ -56,6 +56,7 @@ class CoreObjectType(Enum):
 class DefaultIconType(Enum):
     ALBUM = "folder-music-symbolic"
     ARTIST = "music-artist-symbolic"
+    PLAYLIST = "view-list-symbolic"
 
 
 class SongStateIcon(Enum):
@@ -73,6 +74,7 @@ class View(IntEnum):
     GENRE = 4
     RADIO = 5
     AUDIOBOOK = 6
+    LIBRARY = 7
 
 
 def get_album_title(item):

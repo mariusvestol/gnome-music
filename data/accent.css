@@ -158,16 +158,6 @@ menubutton.book-speed > button {
 }
 
 /* Home cards follow the saved accent and the active color scheme. */
-.home-playlist {
-  padding: 14px;
-  border-radius: 12px;
-  background-color: alpha(@theme_fg_color, 0.04);
-}
-.home-playlist-icon {
-  border-radius: 10px;
-  color: @accent_color;
-  background-color: alpha(@accent_bg_color, 0.12);
-}
 .home-genre {
   padding: 16px;
   border-radius: 12px;
@@ -177,7 +167,12 @@ menubutton.book-speed > button {
   padding: 6px;
   border-radius: 12px;
 }
-.home-playlist:hover, .home-genre:hover, .home-album:hover {
+.playlist-cover-button {
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+}
+.home-genre:hover, .home-album:hover {
   background-color: alpha(@accent_bg_color, 0.16);
 }
 .genre-songs, .genre-songs > row > row {
@@ -185,11 +180,11 @@ menubutton.book-speed > button {
 }
 
 
-.home-playlist, .home-genre, .home-album {
+.home-genre, .home-album {
   font-weight: normal;
   background-image: none;
 }
-.home-playlist .heading, .home-genre .heading, .home-album .heading {
+.home-genre .heading, .home-album .heading {
   font-weight: 600;
 }
 viewswitcherbar viewswitcher button.toggle {

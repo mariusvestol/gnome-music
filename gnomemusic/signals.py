@@ -30,6 +30,11 @@ def connect_weak(source, signal, callback, *, after=False):
     """
     connect = source.connect_after if after else source.connect
     handler_id = connect(signal, weak_callback(callback))
+    # An object's own signals disappear with it. Resolving its native weak
+    # reference from a Python finalizer during GTK disposal can re-enter
+    # wrapper destruction (and crash PyGObject).
+    if source is callback.__self__:
+        return handler_id
     weakref.finalize(
         callback.__self__, _disconnect, source.weak_ref(), handler_id)
     return handler_id

@@ -23,14 +23,18 @@
 # delete this exception statement from your version.
 
 import gettext
+from gettext import gettext as _
 
-from gi.repository import Gdk, GObject, Gio, Gtk
+from gi.repository import Gdk, GLib, GObject, Gio, Gtk
 
 from gnomemusic.grilowrappers.grltrackerplaylists import Playlist
 from gnomemusic.playlisttoast import PlaylistToast
 from gnomemusic.librarybrowse import genre_labels
 from gnomemusic.signals import connect_weak
 from gnomemusic.widgets.playlistgenredialog import PlaylistGenreDialog
+from gnomemusic.playlistart import (
+    PlaylistCover, cover_uri, import_cover, set_cover)
+from gnomemusic.utils import ArtSize
 
 
 @Gtk.Template(resource_path='/org/gnome/Music/ui/PlaylistControls.ui')
@@ -46,6 +50,8 @@ class PlaylistControls(Gtk.Box):
     _rename_entry = Gtk.Template.Child()
     _rename_done_button = Gtk.Template.Child()
     _songs_count_label = Gtk.Template.Child()
+    _details = Gtk.Template.Child()
+    _cover_button = Gtk.Template.Child()
 
     def __init__(self):
         super().__init__()
@@ -61,17 +67,29 @@ class PlaylistControls(Gtk.Box):
             min_children_per_line=1, max_children_per_line=5,
             row_spacing=6, column_spacing=6, visible=False)
         self._genre_signature = None
-        self.insert_child_after(self._genre_labels, self._songs_count_label)
+        self._details.insert_child_after(
+            self._genre_labels, self._songs_count_label)
         self._genres_action = Gio.SimpleAction.new('playlist_genres', None)
-        self._genres_action.connect('activate', self._edit_genres)
+        connect_weak(self._genres_action, 'activate', self._edit_genres)
 
         self._delete_action = Gio.SimpleAction.new("playlist_delete", None)
-        self._delete_action.connect("activate", self._on_delete_action)
+        connect_weak(self._delete_action, "activate", self._on_delete_action)
 
         self._play_action = Gio.SimpleAction.new("playlist_play", None)
 
         self._rename_action = Gio.SimpleAction.new("playlist_rename", None)
-        self._rename_action.connect("activate", self._enable_rename_playlist)
+        connect_weak(self._rename_action, "activate",
+                     self._enable_rename_playlist)
+        self._cover_action = Gio.SimpleAction.new('cover', None)
+        connect_weak(self._cover_action, 'activate', self._choose_cover)
+        self._remove_cover_action = Gio.SimpleAction.new('remove_cover', None)
+        connect_weak(self._remove_cover_action, 'activate', self._remove_cover)
+        actions = Gio.SimpleActionGroup()
+        for action in (self._delete_action, self._play_action,
+                       self._rename_action, self._genres_action,
+                       self._cover_action, self._remove_cover_action):
+            actions.add_action(action)
+        self.insert_action_group('playlist', actions)
 
     # FIXME: This is a workaround for not being able to pass the application
     # object via init when using Gtk.Builder.
@@ -100,12 +118,50 @@ class PlaylistControls(Gtk.Box):
         self._player = application.props.player
         self._window = application.props.window
 
-        self._window.add_action(self._delete_action)
-        self._window.add_action(self._play_action)
-        self._window.add_action(self._rename_action)
-        self._window.add_action(self._genres_action)
         self._library = self._window._library_browse
         connect_weak(self._library, 'changed', self._update_genres)
+        connect_weak(application.props.settings, 'changed::playlist-covers',
+                     self._cover_changed)
+
+    def _choose_cover(self, *args):
+        playlist = self._playlist
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        images = Gtk.FileFilter(name=_('Images (JPEG, PNG)'))
+        images.add_mime_type('image/jpeg')
+        images.add_mime_type('image/png')
+        filters.append(images)
+        dialog = Gtk.FileDialog(title=_('Choose Playlist Image'),
+                                filters=filters)
+
+        def selected(dialog, result):
+            try:
+                file = dialog.open_finish(result)
+            except GLib.Error:
+                return
+            path = file.get_path() if file else None
+            if not path:
+                return
+            self._cover_action.props.enabled = False
+
+            def completed(success):
+                self._cover_action.props.enabled = True
+                if not success:
+                    self._window.show_toast(_(
+                        'Could not use this image. Choose a JPEG or PNG '
+                        'under 8 MB and 36 megapixels.'))
+
+            import_cover(self._application.props.settings, playlist,
+                         path, completed)
+
+        dialog.open(self._window, None, selected)
+
+    def _remove_cover(self, *args):
+        set_cover(self._application.props.settings, self._playlist, None)
+
+    def _cover_changed(self, *args):
+        self._remove_cover_action.props.enabled = (
+            self._playlist is not None and cover_uri(
+                self._application.props.settings, self._playlist) != 'generic')
 
     def _edit_genres(self, *args):
         self._genre_dialog = PlaylistGenreDialog(self._library, self._playlist)
@@ -137,6 +193,7 @@ class PlaylistControls(Gtk.Box):
             self._window.set_player_visible(False)
 
         PlaylistToast(self._application, self.props.playlist)
+        self._window.show_library('playlists')
 
     @Gtk.Template.Callback()
     def _on_play_button_clicked(self, button: Gtk.Button) -> None:
@@ -218,7 +275,10 @@ class PlaylistControls(Gtk.Box):
         self._binding_count = self._playlist.bind_property(
             "title", self._name_label, "label",
             GObject.BindingFlags.SYNC_CREATE)
-        self._count_id = self._playlist.connect(
-            "notify::count", self._on_songs_count_changed)
+        self._count_id = connect_weak(
+            self._playlist, "notify::count", self._on_songs_count_changed)
         self._on_songs_count_changed(None)
         self._update_genres()
+        self._cover_button.props.child = PlaylistCover(
+            self._application.props.settings, new_playlist, ArtSize.LARGE)
+        self._cover_changed()

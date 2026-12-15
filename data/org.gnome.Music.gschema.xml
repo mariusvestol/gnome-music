@@ -53,6 +53,18 @@
             <summary>Audiobook playback speed</summary>
             <description>Saved listening speed for audiobooks. Music and radio always play at normal speed.</description>
         </key>
+        <key type="as" name="favorite-albums">
+            <default>[]</default>
+            <summary>Favorite album identities</summary>
+        </key>
+        <key type="as" name="favorite-genres">
+            <default>[]</default>
+            <summary>Favorite genre identities</summary>
+        </key>
+        <key type="a{ss}" name="playlist-covers">
+            <default>{}</default>
+            <summary>Local playlist cover thumbnails</summary>
+        </key>
         <key type="d" name="volume">
             <range min="0" max="1"/>
             <default>1.0</default>

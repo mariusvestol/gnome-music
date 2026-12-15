@@ -11,6 +11,7 @@ from gnomemusic.views.genresongsview import GenreSongsView
 from gnomemusic.views.homeview import HomeView, PlaylistCard, album_card, label
 from gnomemusic.widgets.artistnavigationpage import ArtistNavigationPage
 from gnomemusic.widgets.genrecard import genre_tone
+from gnomemusic.widgets.favoritebutton import FavoriteButton
 from gnomemusic.widgets.songwidget import SongWidget
 from gnomemusic.widgets.songwidgetmenu import SongWidgetMenu
 
@@ -54,7 +55,7 @@ class GenreCollectionPage(Adw.NavigationPage):
             'albums': lambda item: album_card(application, item),
             'artists': lambda item: artist_card(application, item),
             'playlists': lambda item: PlaylistCard(
-                item, application.props.window)}
+                item, application)}
         factory = Gtk.SignalListItemFactory()
         factory.connect('bind', lambda _, item: item.set_child(
             factories[kind](item.props.item)))
@@ -82,7 +83,11 @@ class GenreNavigationPage(Adw.NavigationPage):
         hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                        css_classes=['genre-hero', genre_tone(group)])
         self._heading = label(group.props.name, 'genre-title')
-        hero.append(self._heading)
+        heading = Gtk.Box(spacing=12)
+        self._heading.props.hexpand = True
+        heading.append(self._heading)
+        heading.append(FavoriteButton(library, 'genre', group))
+        hero.append(heading)
         self._summary = label('', 'genre-summary')
         hero.append(self._summary)
         self._play = Gtk.Button(label=_('Play'), halign=Gtk.Align.START,
@@ -156,7 +161,7 @@ class GenreNavigationPage(Adw.NavigationPage):
             'albums': lambda item: album_card(self._app, item),
             'artists': lambda item: artist_card(self._app, item),
             'playlists': lambda item: PlaylistCard(
-                item, self._app.props.window),
+                item, self._app),
             'songs': self._song_row}
         for kind, box in self._boxes.items():
             limit = 6 if kind == 'songs' else 8

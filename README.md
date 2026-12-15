@@ -17,9 +17,23 @@ the existing GTK/libadwaita interface and adds:
   metadata, without network requests or extra background timers.
   Listening history stays
   local and survives restarts; existing Tracker play history is included.
+- **Library**: separate Favorite Songs, Playlists, Favorite Albums and
+  Favorite Genres collections. Star songs as before; star an album or genre
+  on its detail page to save it independently. Album favorites use the album
+  title and artist rather than temporary index IDs. Choices stay local and
+  survive restarts without changing audio files.
+  Playlists use an album-style cover grid and detail page. Click the cover or
+  choose **… → Change Image** to pick a local JPEG/PNG (up to 8 MiB and
+  36 megapixels). Music saves a square thumbnail up to 512 pixels in
+  `~/.local/share/gnome-music-mod/playlist-covers`; the original is untouched.
+  **Remove Image** restores the placeholder. Covers and genre labels stay
+  with a playlist when it is renamed. Use **+** in Library → Playlists to
+  create a playlist, and **… → Genres** to choose multiple genre labels.
+  Home's **Discover Artists → See All**, **Less Played → See All** and
+  **Explore Genres → See All** open the complete collections.
 - **Audiobooks**: local MP3 books with per-book resume, 15-second skips and
   optional JSON chapters and synchronized text. The reader uses your chosen
-  light/dark accent color. Available from Audiobooks (Alt+7), including when
+  light/dark accent color. Available from Audiobooks (Alt+4), including when
   the music library is empty or Tracker is unavailable. See the guide below.
 - **Genres**: colorful rounded cards open collections of albums, circular
   artist cards, songs and labeled playlists. Genres also appear in the main
@@ -37,8 +51,8 @@ the existing GTK/libadwaita interface and adds:
   categories explain how to add content instead of inventing recommendations.
   Double-click a song, use Play, or use the usual song menu. Changing genre,
   sorting or retagging files leaves the playing queue intact. Alt+1 through
-  Alt+5 open Home, Albums, Artists, Playlists and Genres respectively.
-- **Radio**: listen to NRJ France from the Radio tab (Alt+6), or from
+  Alt+4 open Home, Library, Radio and Audiobooks respectively.
+- **Radio**: listen to NRJ France from the Radio tab (Alt+3), or from
   **Listen to Radio** when the library is empty or Tracker is unavailable.
   Play connects to the live broadcast; Stop disconnects. Pause on a media
   key also disconnects, and Play rejoins the current broadcast.

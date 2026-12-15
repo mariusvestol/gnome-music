@@ -35,6 +35,8 @@ from gnomemusic.signals import connect_weak, weak_callback
 from gnomemusic.utils import ArtSize, DefaultIconType
 from gnomemusic.widgets.discbox import DiscBox
 from gnomemusic.widgets.playlistdialog import PlaylistDialog
+from gnomemusic.widgets.favoritebutton import FavoriteButton
+from gnomemusic.librarybrowse import LibraryBrowse
 if typing.TYPE_CHECKING:
     from gnomemusic.application import Application
     from gnomemusic.coreartist import CoreArtist
@@ -80,6 +82,7 @@ class AlbumWidget(Adw.Bin):
         self._duration_signal_id = 0
         self._year_signal_id = 0
         self._model_signal_id = 0
+        self._favorite_button = None
 
         self._playlist_dialog: Optional[PlaylistDialog] = None
 
@@ -143,6 +146,14 @@ class AlbumWidget(Adw.Bin):
             self._corealbum.props.model.disconnect(self._model_signal_id)
 
         self._corealbum = corealbum
+        window = getattr(self._application.props, 'window', None)
+        library = getattr(window, '_library_browse', None)
+        if isinstance(library, LibraryBrowse):
+            controls = self._play_button.get_parent()
+            if self._favorite_button is not None:
+                controls.remove(self._favorite_button)
+            self._favorite_button = FavoriteButton(library, 'album', corealbum)
+            controls.append(self._favorite_button)
 
         self._cover_image.props.paintable.props.coreobject = self._corealbum
 

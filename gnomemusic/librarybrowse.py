@@ -5,6 +5,7 @@ from collections import defaultdict
 from gettext import gettext as _
 from hashlib import blake2b
 from heapq import nsmallest
+import json
 from os import urandom
 import re
 import time
@@ -91,6 +92,9 @@ class LibraryBrowse(GObject.Object):
         self.genres = Gio.ListStore.new(Genre)
         self.recent_albums = Gio.ListStore.new(CoreAlbum)
         self.discovery_albums = Gio.ListStore.new(CoreAlbum)
+        self.favorite_songs = Gio.ListStore.new(CoreSong)
+        self.favorite_albums = Gio.ListStore.new(CoreAlbum)
+        self.favorite_genres = Gio.ListStore.new(Genre)
         # Vary equally unplayed albums between launches, but keep their order
         # stable during metadata updates and while moving between views.
         self._discovery_seed = urandom(16)
@@ -104,10 +108,39 @@ class LibraryBrowse(GObject.Object):
                 model, 'items-changed', self._schedule)))
         self._handlers.append((self._player, connect_weak(
             self._player, 'song-changed', self._song_played)))
-        for key in ('playlist-genres', 'custom-genres'):
+        for key in ('playlist-genres', 'custom-genres',
+                    'favorite-albums', 'favorite-genres'):
             self._handlers.append((self._settings, connect_weak(
                 self._settings, 'changed::' + key, self._schedule)))
         self.refresh()
+
+    @staticmethod
+    def album_key(album):
+        # Tracker IDs can change after a reindex; metadata remains stable.
+        return json.dumps([normalized(album.props.artist),
+                           normalized(album.props.title)], ensure_ascii=False)
+
+    def is_favorite_album(self, album):
+        return self.album_key(album) in self._settings.get_strv(
+            'favorite-albums')
+
+    def set_favorite_album(self, album, favorite):
+        self._set_favorite('favorite-albums', self.album_key(album), favorite)
+
+    def is_favorite_genre(self, group):
+        return group.key in self._settings.get_strv('favorite-genres')
+
+    def set_favorite_genre(self, group, favorite):
+        if group.key is not None:
+            self._set_favorite('favorite-genres', group.key, favorite)
+
+    def _set_favorite(self, setting, key, favorite):
+        values = set(self._settings.get_strv(setting))
+        if favorite:
+            values.add(key)
+        else:
+            values.discard(key)
+        self._settings.set_strv(setting, sorted(values))
 
     @staticmethod
     def playlist_key(playlist):
@@ -149,7 +182,7 @@ class LibraryBrowse(GObject.Object):
 
     def _metadata_changed(self, song, spec):
         if spec.name in ('genres', 'album', 'album-artist', 'artist',
-                         'last-played', 'play-count', 'media'):
+                         'last-played', 'play-count', 'media', 'favorite'):
             self._schedule()
 
     def _song_played(self, *args):
@@ -212,8 +245,15 @@ class LibraryBrowse(GObject.Object):
         groups = [self._groups[None]] + [self._groups[key] for key in sorted(
             grouped, key=lambda key: (key == '', key))]
         sync_store(self.genres, groups)
+        favorites = set(self._settings.get_strv('favorite-genres'))
+        sync_store(self.favorite_genres, [
+            group for group in groups if group.key in favorites])
+        sync_store(self.favorite_songs, [s for s in songs if s.props.favorite])
 
         albums = list(self._core.props.albums_sort)
+        favorites = set(self._settings.get_strv('favorite-albums'))
+        sync_store(self.favorite_albums, [
+            album for album in albums if self.album_key(album) in favorites])
         by_key = {}
         by_title = defaultdict(list)
         for album in albums:

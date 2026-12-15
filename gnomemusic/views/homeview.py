@@ -9,6 +9,7 @@ from gnomemusic.coverpaintable import CoverPaintable
 from gnomemusic.signals import connect_weak
 from gnomemusic.utils import ArtSize, DefaultIconType
 from gnomemusic.widgets.albumnavigationpage import AlbumNavigationPage
+from gnomemusic.playlistart import PlaylistCover
 
 
 def label(text, style=None):
@@ -19,17 +20,14 @@ def label(text, style=None):
 
 
 class PlaylistCard(Gtk.Button):
-    def __init__(self, playlist, window):
-        super().__init__(css_classes=['home-playlist', 'flat'])
+    def __init__(self, playlist, application):
+        super().__init__(css_classes=['home-album', 'flat'],
+                         halign=Gtk.Align.CENTER)
         self._playlist = playlist
-        box = Gtk.Box(spacing=14)
-        icon = Gtk.Image.new_from_icon_name('view-list-symbolic')
-        icon.props.pixel_size = 24
-        icon.set_size_request(48, 48)
-        icon.add_css_class('home-playlist-icon')
-        box.append(icon)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.append(PlaylistCover(application.props.settings, playlist))
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
-                        valign=Gtk.Align.CENTER, hexpand=True)
+                        valign=Gtk.Align.CENTER)
         title = label('', 'heading')
         title.props.max_width_chars = 22
         playlist.bind_property('title', title, 'label',
@@ -41,7 +39,8 @@ class PlaylistCard(Gtk.Button):
         self.props.child = box
         connect_weak(playlist, 'notify::count', self._update_count)
         self._update_count()
-        self.connect('clicked', lambda *_: window.show_playlist(playlist))
+        self.connect('clicked', lambda *_:
+                     application.props.window.show_playlist(playlist))
 
     def _update_count(self, *args):
         count = self._playlist.props.count
@@ -50,7 +49,8 @@ class PlaylistCard(Gtk.Button):
 
 
 def album_card(application, album):
-    button = Gtk.Button(css_classes=['flat', 'home-album'])
+    button = Gtk.Button(css_classes=['flat', 'home-album'],
+                        halign=Gtk.Align.CENTER)
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
     cover = Gtk.Image()
     cover.set_size_request(ArtSize.MEDIUM.width, ArtSize.MEDIUM.height)
@@ -93,9 +93,9 @@ class HomeView(Adw.Bin):
             _('Your music, ready when you are.'), 'dim-label'))
         body.append(heading)
 
-        self._playlists = self._flow()
+        self._playlists = Gtk.Box(spacing=16)
         body.append(self._section(
-            _('Your Playlists'), self._playlists,
+            _('Your Playlists'), self._album_scroll(self._playlists),
             lambda: self._window.show_library('playlists')))
         self._recent = Gtk.Box(spacing=16)
         recent_scroll = self._album_scroll(self._recent)
@@ -121,15 +121,18 @@ class HomeView(Adw.Bin):
         body.append(self._section(
             _('Less Played'), discovery,
             lambda: self._window.show_library('albums')))
+        self._artists = Gtk.Box(spacing=16)
+        body.append(self._section(
+            _('Discover Artists'), self._album_scroll(self._artists),
+            lambda: self._window.show_library('artists')))
 
         clamp = Adw.Clamp(maximum_size=1120, tightening_threshold=900,
                           child=body)
         self.props.child = Gtk.ScrolledWindow(
             hscrollbar_policy=Gtk.PolicyType.NEVER, child=clamp)
         connect_weak(library, 'changed', self._refresh)
-        for model in (self._core.props.user_playlists_sort,
-                      self._core.props.playlists_sort):
-            connect_weak(model, 'items-changed', self._refresh)
+        # LibraryBrowse coalesces changes after all sibling GTK models finish
+        # updating; reading them within items-changed can see transient gaps.
         self._refresh()
 
     @staticmethod
@@ -197,7 +200,7 @@ class HomeView(Adw.Bin):
         if not playlists:
             playlists = list(self._core.props.playlists_sort)
         self._replace(self._playlists, playlists[:6],
-                      lambda item: PlaylistCard(item, self._window))
+                      lambda item: PlaylistCard(item, self._app))
         recent = list(self._library.recent_albums)
         self._recent_empty.props.visible = not recent
         self._replace(self._recent, recent, self._album_card)
@@ -207,3 +210,12 @@ class HomeView(Adw.Bin):
         self._replace(self._genres, genres[:6], self._genre_card)
         self._replace(self._albums, list(self._library.discovery_albums),
                       self._album_card)
+        # A bounded preview; the complete collection stays virtualized.
+        from gnomemusic.widgets.genrenavigationpage import artist_card
+        artists = list(self._core.props.artists_sort)
+        from hashlib import blake2b
+        artists.sort(key=lambda artist: blake2b(
+            artist.props.artist.encode(), key=self._library._discovery_seed,
+            digest_size=8).digest())
+        self._replace(self._artists, artists[:8],
+                      lambda artist: artist_card(self._app, artist))
