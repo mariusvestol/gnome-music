@@ -100,6 +100,10 @@ class RadioTests(unittest.TestCase):
 
     def setUp(self):
         fixture.QueueAudioTests.setUp(self)
+        covers = patch('gnomemusic.radiocover.cover_folder',
+                       return_value=Path(self.temp.name) / 'absent-covers')
+        covers.start()
+        self.addCleanup(covers.stop)
         for song in self.songs:
             song.props.thumbnail = 'generic'
         self.app.props.player = self.player

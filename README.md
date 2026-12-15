@@ -338,7 +338,9 @@ JPEG or PNG in the station's folder under
 The station ID is defined in `gnomemusic/radio.py`. Supported filenames, in
 priority order, are `cover.jpg`, `cover.jpeg`, and `cover.png`. Use one of
 these files, ideally a square image. Restart Music after adding or replacing
-it; the app does not watch the folder or poll for changes.
+it, or leave and reopen Radio while no live song image is displayed. When
+the card discovers a new or changed station cover, the player bar updates too.
+The app does not watch the folder or poll for changes.
 
 Live song artwork always takes priority. When it is missing or a download
 fails, the saved station cover appears; an absent or unreadable local file

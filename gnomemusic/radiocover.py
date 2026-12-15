@@ -37,6 +37,7 @@ class RadioCover:
 
     _queue = AsyncQueue('Radio station covers', max_async=2)
     _textures: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
+    _instances: weakref.WeakSet = weakref.WeakSet()
 
     def __init__(self, image, player, size=ArtSize.SMALL):
         image._radio_cover = self
@@ -44,6 +45,7 @@ class RadioCover:
         self._player = player
         self._size = size
         self._station = None
+        self._source = None
         self._fallback = None
         self._request = None
         self._handler = 0
@@ -55,12 +57,14 @@ class RadioCover:
         connect_weak(image, 'notify::scale-factor', self._reload)
         connect_weak(player, 'notify::radio-metadata', self._refresh)
         connect_weak(player, 'notify::radio-station', self._refresh)
+        self._instances.add(self)
 
     def set_station(self, station):
         if station == self._station:
             return
         self._hide()
         self._station = station
+        self._source = None
         self._refresh()
 
     def _live_texture(self):
@@ -101,13 +105,15 @@ class RadioCover:
             return
         self._attempted = True
         path = station_cover_path(self._station)
-        if path is None:
+        try:
+            source = (str(path), path.stat().st_mtime_ns) if path else None
+        except OSError:
+            source = None
+        self._publish_source(source)
+        if source is None:
             return
         size = min(384, self._size.width * image.get_scale_factor())
-        try:
-            self._key = (str(path), path.stat().st_mtime_ns, size)
-        except OSError:
-            return
+        self._key = (*source, size)
         texture = self._textures.get(self._key)
         if texture is not None:
             self._fallback = texture
@@ -117,6 +123,23 @@ class RadioCover:
         self._handler = connect_weak(
             self._request, 'finished', self._on_ready)
         self._queue.queue(self._request, str(path), size)
+
+    def _publish_source(self, source):
+        # A reopened card can discover a logo added while the player bar was
+        # already visible. Invalidate that bar's earlier miss (or old image),
+        # without a filesystem watcher, polling or sharing full-size images.
+        self._source = source
+        peers = [cover for cover in self._instances
+                 if cover is not self and cover._player is self._player
+                 and cover._station == self._station
+                 and cover._source != source]
+        for cover in peers:
+            cover._source = source
+            cover._cancel_request()
+            cover._fallback = None
+            cover._attempted = False
+        for cover in peers:
+            cover._refresh()
 
     def _on_ready(self, request, texture):
         if request is not self._request:

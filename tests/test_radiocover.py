@@ -106,6 +106,43 @@ class RadioCoverTests(unittest.TestCase):
             fixture.spin(.2)
             self.assertEqual(read.call_count, 1)
 
+    def test_reopening_radio_refreshes_cover_in_already_visible_player_bar(self):
+        self.path.unlink()
+        image, bar = self.image()
+        self.window.present()
+        fixture.spin(.2)
+        self.assertTrue(bar._attempted)
+        self.assertIsNone(image.props.paintable._texture)
+        # The agent adds a logo while the player bar remains on screen.
+        write_cover(self.path)
+        card_image = Gtk.Image(width_request=192, height_request=192)
+        card = art.RadioCover(card_image, self.player, ArtSize.MEDIUM)
+        card.set_station(self.station)
+        self.box.append(card_image)
+        self.assertTrue(fixture.spin(3, lambda:
+            card._fallback is not None and bar._fallback is not None))
+        self.assertIs(image.props.paintable._texture, bar._fallback)
+        self.assertLessEqual(bar._fallback.get_width(), 74 * image.get_scale_factor())
+        self.assertLessEqual(card._fallback.get_width(), 192 * image.get_scale_factor())
+        # Reopening the tab also propagates replacement and removal, without
+        # polling or remapping the player bar. Live art still takes priority.
+        old = bar._fallback
+        live = self.live()
+        write_cover(self.path, color=0xa83244ff)
+        card_image.set_visible(False)
+        self.player.props.radio_metadata = None
+        card_image.set_visible(True)
+        self.assertTrue(fixture.spin(3, lambda:
+            bar._fallback is not None and bar._fallback is not old))
+        self.player.props.radio_metadata = RadioMetadata('Live song', cover=live)
+        self.assertIs(image.props.paintable._texture, live)
+        self.path.unlink()
+        card_image.set_visible(False)
+        self.player.props.radio_metadata = None
+        card_image.set_visible(True)
+        self.assertTrue(fixture.spin(1, lambda: bar._fallback is None))
+        self.assertIsNone(image.props.paintable._texture)
+
     def test_late_local_result_cannot_replace_live_image_or_another_station(self):
         entered, release = Event(), Event()
         original = audiobookart.read_cover
