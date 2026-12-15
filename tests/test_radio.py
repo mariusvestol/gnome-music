@@ -15,7 +15,7 @@ import weakref
 from unittest.mock import Mock, patch
 
 import test_queue_audio as fixture
-from gi.repository import Adw, GLib, Gst, Gtk
+from gi.repository import GLib, Gst, Gtk
 
 from gnomemusic.gstplayer import Playback
 from gnomemusic.mpris import MPRIS
@@ -26,7 +26,7 @@ from gnomemusic import nrjmetadata as nrj
 from test_nrjmetadata import metadata_server, payload
 from test_radioart import thumbnail
 from gnomemusic import radioart
-from gnomemusic.views.radioview import RadioStationPage, RadioView
+from gnomemusic.views.radioview import RadioView
 from gnomemusic.utils import DefaultIconType
 from gnomemusic.widgets.playertoolbar import PlayerToolbar
 from gnomemusic.widgets.queuepanel import QueuePanel
@@ -149,23 +149,25 @@ class RadioTests(unittest.TestCase):
             self.assertEqual(deck._clock_id, 0)
             self.assertEqual(deck._player.get_state(0)[1], Gst.State.NULL)
 
-    def test_view_is_idle_and_play_stop_is_the_only_connection_trigger(self):
+    def test_cover_starts_radio_without_navigation_or_duplicate_connections(self):
         with patch('gnomemusic.views.radioview.NRJ_FRANCE', self.station):
             view = RadioView(self.app)
-            view._station_card.emit('clicked')
-            page = self.app.props.window.props.navigation_view.push.call_args.args[0]
-            self.assertIsInstance(page, RadioStationPage)
             fixture.spin(.2)
             self.assertEqual(self.server.requests, [])
             for _ in range(3):
-                page._play_button.emit('clicked')
+                view._station_card.emit('clicked')
                 self.assertTrue(fixture.spin(5, lambda: self.player.props.state == Playback.PLAYING))
-                self.assertEqual(page._status.props.label, 'Live')
-                self.assertEqual(page._play_button.props.tooltip_text, 'Stop')
-                page._play_button.emit('clicked')
-                self.assertEqual(page._play_button.props.tooltip_text, 'Play')
+                self.assertEqual(view._status.props.label, 'Live')
+                requests = len(self.server.requests)
+                view._station_card.emit('clicked')
+                fixture.spin(.2)
+                self.assertEqual(self.player.props.state, Playback.PLAYING)
+                self.assertEqual(len(self.server.requests), requests)
+                self.player.play_pause()
+                self.assertEqual(view._status.props.label, 'Stopped')
                 self.assert_disconnected()
             self.assertEqual(len(self.server.requests), 3)
+            self.app.props.window.props.navigation_view.push.assert_not_called()
 
     def test_radio_preserves_queue_eq_and_resume_position(self):
         self.player.set_volume(.35)
@@ -288,7 +290,7 @@ class RadioTests(unittest.TestCase):
         toolbar.props.player = self.player
         toolbar.setup_song_controls(self.app)
         with patch('gnomemusic.views.radioview.NRJ_FRANCE', self.station):
-            page = RadioStationPage(self.app, self.station)
+            view = RadioView(self.app)
             mpris = MPRIS.__new__(MPRIS)
             mpris._player = self.player
             mpris._properties_changed = Mock()
@@ -300,7 +302,7 @@ class RadioTests(unittest.TestCase):
             self.assertTrue(fixture.spin(3, lambda: self.player.props.radio_metadata == expected))
             self.assertEqual(toolbar._title_label.props.label, expected.title)
             self.assertEqual(toolbar._artist_label.props.label, 'Test Radio · Live')
-            self.assertIn(expected.title, page._song_title.props.label)
+            self.assertIn(expected.title, view._status.props.label)
             self.assertEqual(mpris._get_metadata()['xesam:title'].unpack(), expected.title)
             calls = mpris._properties_changed.call_count
             fixture.spin(.5)
@@ -308,9 +310,9 @@ class RadioTests(unittest.TestCase):
             self.server.metadata = b"StreamTitle='<b>Next & Song</b>';"
             # Metadata travels through the same buffered audio pipeline.
             self.assertTrue(fixture.spin(8, lambda: self.player.props.radio_metadata == RadioMetadata('<b>Next & Song</b>')))
-            self.assertFalse(page._song_title.props.use_markup)
+            self.assertFalse(view._status.props.use_markup)
             self.assertFalse(toolbar._title_label.props.use_markup)
-            self.assertIn('<b>Next & Song</b>', page._song_title.props.label)
+            self.assertIn('<b>Next & Song</b>', view._status.props.label)
             # Source-side blank titles must remove stale information.
             self.server.metadata = b"StreamTitle='';"
             self.assertTrue(fixture.spin(8, lambda: self.player.props.radio_metadata is None))
@@ -453,10 +455,7 @@ class RadioTests(unittest.TestCase):
             api.data = payload(cov='cover.jpg')
             api.art_data = thumbnail()
             view = RadioView(self.app)
-            navigation = Adw.NavigationView()
-            navigation.add(Adw.NavigationPage(title='Radio', child=view))
-            self.app.props.window.props.navigation_view = navigation
-            window = Gtk.Window(child=navigation)
+            window = Gtk.Window(child=view)
             window.present()
             self.addCleanup(window.destroy)
             fixture.spin(.2)
@@ -467,11 +466,12 @@ class RadioTests(unittest.TestCase):
             cover = self.player.props.radio_metadata.cover
             self.assertIs(toolbar._cover_image.props.paintable, cover)
             self.assertIs(view._cover.props.paintable._texture, cover)
-            view._station_card.emit('clicked')
-            fixture.spin(.5)
-            page = navigation.props.visible_page
-            self.assertIs(page._cover.props.paintable._texture, cover)
+            window.set_visible(False)
+            fixture.spin(.1)
             self.assertIsNone(view._cover.props.paintable._texture)
+            window.present()
+            fixture.spin(.2)
+            self.assertIs(view._cover.props.paintable._texture, cover)
             weak = weakref.ref(cover)
             del cover
             # A missing image on the next song leaves its text and audio intact.
@@ -483,8 +483,8 @@ class RadioTests(unittest.TestCase):
             self.assertEqual(self.player.props.radio_metadata, RadioMetadata('Next song', 'VIANNEY'))
             self.assertEqual(toolbar._title_label.props.label, 'Next song')
             self.assertEqual(toolbar._cover_image.props.icon_name, 'music-radio-symbolic')
-            self.assertIsNone(page._cover.props.paintable._texture)
-            self.assertEqual(page._cover.props.paintable.props.icon_type,
+            self.assertIsNone(view._cover.props.paintable._texture)
+            self.assertEqual(view._cover.props.paintable.props.icon_type,
                              DefaultIconType.RADIO)
             self.assertEqual(self.player.props.state, Playback.PLAYING)
             self.assertEqual(self.server.requests, ['/icy'])
@@ -495,10 +495,10 @@ class RadioTests(unittest.TestCase):
             self.player.stop()
             self.assert_disconnected()
             self.assertIsNone(self.player.props.radio_metadata)
-            reference = weakref.ref(page)
-            navigation.pop()
-            fixture.spin(.5)
-            del page
+            reference = weakref.ref(view)
+            window.set_child(None)
+            fixture.spin(.1)
+            del view
             gc.collect()
             self.assertIsNone(reference())
 

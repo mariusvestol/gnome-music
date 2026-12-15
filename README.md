@@ -60,8 +60,9 @@ the existing GTK/libadwaita interface and adds:
   Alt+4 open Home, Library, Radio and Audiobooks respectively.
 - **Radio**: listen to NRJ France from the Radio tab (Alt+3), or from
   **Listen to Radio** when the library is empty or Tracker is unavailable.
-  Stations appear as album-style cards. Open a card for playback controls
-  and current song information; browsing alone never connects to a stream.
+  Stations appear as album-style cards. Click a cover to start listening
+  directly, and stop using the player bar. Clicking an already playing
+  station keeps it playing; simply opening the Radio tab never connects.
   Covers have rounded corners, with the radio icon when no image is available.
   Play connects to the live broadcast; Stop disconnects. Pause on a media
   key also disconnects, and Play rejoins the current broadcast.

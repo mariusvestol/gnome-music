@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-or-later WITH GStreamer-exception-2008
-"""Album-style station browsing; only the Play action connects to a stream."""
+"""Album-style radio cards that start playback directly when activated."""
 
 from gettext import gettext as _
 
 from gi.repository import Adw, GObject, Gtk, Pango
 
 from gnomemusic.coverpaintable import CoverPaintable
-from gnomemusic.gstplayer import Playback
 from gnomemusic.radio import NRJ_FRANCE
 from gnomemusic.signals import connect_weak
 from gnomemusic.utils import ArtSize, DefaultIconType
@@ -52,100 +51,13 @@ class RadioCover(Gtk.Image):
         self.props.paintable.set_texture(texture)
 
 
-class RadioStationPage(Adw.NavigationPage):
-    def __init__(self, application, station):
-        super().__init__(title=station.name)
-        self._player = application.props.player
-        self._station = station
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=32,
-                       margin_start=24, margin_end=24,
-                       margin_top=24, margin_bottom=32)
-        hero = Gtk.Box(spacing=32)
-        self._cover = RadioCover(self._player, station, ArtSize.LARGE)
-        hero.append(self._cover)
-        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
-                        hexpand=True, valign=Gtk.Align.CENTER)
-        words.append(_label(_('Live radio'), 'dim-label'))
-        words.append(_label(station.name, 'title-1'))
-        self._status = _label('', 'dim-label')
-        words.append(self._status)
-        controls = Gtk.Box(spacing=12, margin_top=8)
-        self._play_button = Gtk.Button(
-            width_request=44, height_request=44, css_classes=['circular'])
-        connect_weak(self._play_button, 'clicked', self._toggle)
-        controls.append(self._play_button)
-        self._resume_button = Gtk.Button(label=_('Resume Music'),
-                                         valign=Gtk.Align.CENTER)
-        connect_weak(self._resume_button, 'clicked', self._resume)
-        controls.append(self._resume_button)
-        words.append(controls)
-        hero.append(words)
-        body.append(hero)
-        self._now_playing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                                    spacing=8)
-        self._now_playing.append(_label(_('Now Playing'), 'heading'))
-        self._song_title = _label('', 'title-2')
-        self._artist = _label('', 'dim-label')
-        self._now_playing.append(self._song_title)
-        self._now_playing.append(self._artist)
-        body.append(self._now_playing)
-        scroll = Gtk.ScrolledWindow(
-            hscrollbar_policy=Gtk.PolicyType.NEVER,
-            child=Adw.Clamp(maximum_size=1100, child=body))
-        responsive = Adw.BreakpointBin(
-            child=scroll, width_request=320, height_request=240)
-        compact = Adw.Breakpoint.new(
-            Adw.BreakpointCondition.parse('max-width: 650px'))
-        compact.add_setter(hero, 'orientation', Gtk.Orientation.VERTICAL)
-        compact.add_setter(hero, 'spacing', 24)
-        responsive.add_breakpoint(compact)
-        toolbar = Adw.ToolbarView(content=responsive)
-        toolbar.add_top_bar(Adw.HeaderBar())
-        self.props.child = toolbar
-        for signal in ('notify::radio-status', 'notify::radio-station',
-                       'notify::state', 'notify::radio-metadata',
-                       'queue-changed'):
-            connect_weak(self._player, signal, self._refresh)
-        self._refresh()
-
-    def _toggle(self, *args):
-        if (self._player.props.radio_station == self._station
-                and self._player.props.state != Playback.STOPPED):
-            self._player.stop()
-        else:
-            self._player.play_radio(self._station)
-
-    def _resume(self, *args):
-        self._player.resume_music()
-
-    def _refresh(self, *args):
-        selected = self._player.props.radio_station == self._station
-        active = selected and self._player.props.state != Playback.STOPPED
-        self._play_button.props.icon_name = (
-            'media-playback-stop-symbolic' if active
-            else 'media-playback-start-symbolic')
-        self._play_button.props.tooltip_text = (
-            _('Stop') if active else _('Play'))
-        self._status.props.label = (
-            self._player.props.radio_status if selected else '')
-        self._status.props.visible = bool(self._status.props.label)
-        metadata = self._player.props.radio_metadata if selected else None
-        self._now_playing.props.visible = metadata is not None
-        self._song_title.props.label = metadata.title if metadata else ''
-        self._artist.props.label = metadata.artist if metadata else ''
-        self._artist.props.visible = bool(self._artist.props.label)
-        self._resume_button.props.visible = (
-            self._player.props.radio_mode
-            and self._player.props.queue_song is not None)
-
-
 class RadioView(Adw.Bin):
     title = GObject.Property(type=str, default=_('Radio'))
     icon_name = GObject.Property(type=str, default='music-radio-symbolic')
 
     def __init__(self, application):
         super().__init__(name='radio')
-        self._app = application
+        self._player = application.props.player
         self._station = NRJ_FRANCE
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=28,
                        margin_start=24, margin_end=24,
@@ -161,14 +73,42 @@ class RadioView(Adw.Bin):
             application.props.player, self._station, ArtSize.MEDIUM)
         card.append(self._cover)
         card.append(_label(self._station.name, 'heading'))
-        card.append(_label(_('Live radio'), 'dim-label'))
+        self._status = _label(_('Live radio'), 'dim-label')
+        self._status.props.wrap = False
+        self._status.props.ellipsize = Pango.EllipsizeMode.END
+        self._status.props.max_width_chars = 22
+        card.append(self._status)
         self._station_card.props.child = card
-        connect_weak(self._station_card, 'clicked', self._open_station)
+        connect_weak(self._station_card, 'clicked', self._play)
         body.append(self._station_card)
+        self._resume_button = Gtk.Button(label=_('Resume Music'),
+                                         halign=Gtk.Align.START)
+        connect_weak(self._resume_button, 'clicked', self._resume)
+        body.append(self._resume_button)
         self.props.child = Gtk.ScrolledWindow(
             hscrollbar_policy=Gtk.PolicyType.NEVER,
             child=Adw.Clamp(maximum_size=1100, child=body))
 
-    def _open_station(self, *args):
-        page = RadioStationPage(self._app, self._station)
-        self._app.props.window.props.navigation_view.push(page)
+        for signal in ('notify::radio-status', 'notify::radio-station',
+                       'notify::state', 'notify::radio-metadata',
+                       'queue-changed'):
+            connect_weak(self._player, signal, self._refresh)
+        self._refresh()
+
+    def _play(self, *args):
+        self._player.play_radio(self._station)
+
+    def _resume(self, *args):
+        self._player.resume_music()
+
+    def _refresh(self, *args):
+        selected = self._player.props.radio_station == self._station
+        status = (self._player.props.radio_status if selected
+                  else _('Live radio'))
+        metadata = self._player.props.radio_metadata if selected else None
+        self._status.props.label = metadata.display if metadata else status
+        self._station_card.props.tooltip_text = '\n'.join(filter(None, (
+            self._station.name, status, metadata.display if metadata else '')))
+        self._resume_button.props.visible = (
+            self._player.props.radio_mode
+            and self._player.props.queue_song is not None)
