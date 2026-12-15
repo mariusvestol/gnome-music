@@ -5,10 +5,10 @@ from gettext import gettext as _
 
 from gi.repository import Adw, GObject, Gtk, Pango
 
-from gnomemusic.coverpaintable import CoverPaintable
 from gnomemusic.radio import NRJ_FRANCE
+from gnomemusic.radiocover import RadioCover
 from gnomemusic.signals import connect_weak
-from gnomemusic.utils import ArtSize, DefaultIconType
+from gnomemusic.utils import ArtSize
 
 
 def _label(text='', style=None):
@@ -17,38 +17,6 @@ def _label(text='', style=None):
     if style:
         label.add_css_class(style)
     return label
-
-
-class RadioCover(Gtk.Image):
-    """Share the player's existing texture; no downloads or hidden copies."""
-
-    def __init__(self, player, station, size):
-        super().__init__(halign=Gtk.Align.START, valign=Gtk.Align.START)
-        self._player = player
-        self._station = station
-        self.set_art_size(size)
-        connect_weak(player, 'notify::radio-metadata', self._refresh)
-        connect_weak(player, 'notify::radio-station', self._refresh)
-
-    def set_art_size(self, size):
-        self.set_size_request(size.width, size.height)
-        CoverPaintable.new_for_image(self, size, DefaultIconType.RADIO)
-        self._refresh()
-
-    def do_map(self):
-        Gtk.Image.do_map(self)
-        self._refresh()
-
-    def do_unmap(self):
-        self.props.paintable.set_texture(None)
-        Gtk.Image.do_unmap(self)
-
-    def _refresh(self, *args):
-        metadata = self._player.props.radio_metadata
-        selected = self._player.props.radio_station == self._station
-        texture = (metadata.cover if self.get_mapped() and selected
-                   and metadata else None)
-        self.props.paintable.set_texture(texture)
 
 
 class RadioView(Adw.Bin):
@@ -69,8 +37,12 @@ class RadioView(Adw.Bin):
         self._station_card = Gtk.Button(
             css_classes=['home-album', 'flat'], halign=Gtk.Align.START)
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        self._cover = RadioCover(
-            application.props.player, self._station, ArtSize.MEDIUM)
+        self._cover = Gtk.Image(width_request=ArtSize.MEDIUM.width,
+                                height_request=ArtSize.MEDIUM.height,
+                                halign=Gtk.Align.START, valign=Gtk.Align.START)
+        self._radio_cover = RadioCover(
+            self._cover, self._player, ArtSize.MEDIUM)
+        self._radio_cover.set_station(self._station)
         card.append(self._cover)
         card.append(_label(self._station.name, 'heading'))
         self._status = _label(_('Live radio'), 'dim-label')

@@ -63,7 +63,9 @@ the existing GTK/libadwaita interface and adds:
   Stations appear as album-style cards. Click a cover to start listening
   directly, and stop using the player bar. Clicking an already playing
   station keeps it playing; simply opening the Radio tab never connects.
-  Covers have rounded corners, with the radio icon when no image is available.
+  Covers have rounded corners. Both the card and player bar prefer the live
+  song image, then a saved station cover, then the radio icon. Station covers
+  are local files, with no image picker or additional network requests.
   Play connects to the live broadcast; Stop disconnects. Pause on a media
   key also disconnects, and Play rejoins the current broadcast.
   **Resume Music** returns to the previous local song and position, with
@@ -88,7 +90,8 @@ the existing GTK/libadwaita interface and adds:
   or disk cache. Image downloads reuse the info session, have a five-second
   deadline and 64 KiB limit, and decode asynchronously to at most 105 × 105
   pixels. Large originals are rejected before decoding. Image failures keep
-  the radio icon without affecting text or audio. There are no API keys,
+  the saved station cover (or radio icon) without affecting text or audio.
+  There are no API keys,
   third-party metadata services or new dependencies.
   Network errors stop the radio without changing the local queue; local
   playback works offline and Resume Music remains available.
@@ -318,6 +321,33 @@ Implementation is separated into `audiobooks.py` (format/catalog),
 `audiobookfiles.py` (folder discovery/monitoring),
 `audiobookplayer.py` (resume and transport integration) and
 `views/audiobooksview.py` (shelf/import/reader).
+
+## Local radio station covers
+
+An agent can add a cover without changing code or using the app. Place a
+JPEG or PNG in the station's folder under
+`~/.local/share/gnome-music-mod/radio-covers/<station-id>/` (or the equivalent
+`$XDG_DATA_HOME` location). For NRJ France:
+
+```text
+~/.local/share/gnome-music-mod/radio-covers/nrj_france/cover.jpg
+```
+
+The station ID is defined in `gnomemusic/radio.py`. Supported filenames, in
+priority order, are `cover.jpg`, `cover.jpeg`, and `cover.png`. Use one of
+these files, ideally a square image. Restart Music after adding or replacing
+it; the app does not watch the folder or poll for changes.
+
+Live song artwork always takes priority. When it is missing or a download
+fails, the saved station cover appears; an absent or unreadable local file
+falls back to the radio icon. Stop also restores the station cover. There
+are no changes to the source image, and no cover editor in Music.
+
+Local images use the same bounded decoder as audiobook covers (up to 8 MiB,
+36 megapixels, and 12,000 pixels on either edge). Decoding runs off the UI
+thread, only for visible covers that need a fallback, with thumbnails up to
+384 pixels. Hidden widgets cancel pending work and release their images.
+No extra API calls, permanent file monitors, or background services are used.
 
 ## Verification
 

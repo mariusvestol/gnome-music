@@ -15,7 +15,7 @@ import weakref
 from unittest.mock import Mock, patch
 
 import test_queue_audio as fixture
-from gi.repository import GLib, Gst, Gtk
+from gi.repository import Gdk, GLib, Gst, Gtk
 
 from gnomemusic.gstplayer import Playback
 from gnomemusic.mpris import MPRIS
@@ -168,6 +168,47 @@ class RadioTests(unittest.TestCase):
                 self.assert_disconnected()
             self.assertEqual(len(self.server.requests), 3)
             self.app.props.window.props.navigation_view.push.assert_not_called()
+
+    def test_station_cover_in_card_and_toolbar_preserves_playback(self):
+        folder = Path(self.temp.name) / 'station-covers'
+        (folder / self.station.id).mkdir(parents=True, exist_ok=True)
+        (folder / self.station.id / 'cover.jpg').write_bytes(thumbnail(size=512))
+        with patch('gnomemusic.radiocover.cover_folder', return_value=folder), \
+                patch('gnomemusic.views.radioview.NRJ_FRANCE', self.station):
+            view = RadioView(self.app)
+            toolbar = PlayerToolbar()
+            toolbar.props.player = self.player
+            toolbar.setup_song_controls(self.app)
+            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            body.append(view)
+            body.append(toolbar)
+            window = Gtk.Window(child=body)
+            self.addCleanup(window.destroy)
+            window.present()
+            self.assertTrue(fixture.spin(3, lambda: view._radio_cover._fallback is not None))
+            self.assertEqual(self.server.requests, [])
+            queue = self.player.queue_songs()
+            view._station_card.emit('clicked')
+            self.assertTrue(fixture.spin(5, lambda: self.player.props.state == Playback.PLAYING))
+            self.assertTrue(fixture.spin(3, lambda: toolbar._radio_cover._fallback is not None))
+            live = Gdk.Texture.new_from_bytes(GLib.Bytes.new(thumbnail()))
+            self.player.props.radio_metadata = RadioMetadata('A song', cover=live)
+            for image in (view._cover, toolbar._cover_image):
+                self.assertIs(image.props.paintable._texture, live)
+            self.player.props.radio_metadata = RadioMetadata('Next song')
+            for image, controller in ((view._cover, view._radio_cover),
+                                       (toolbar._cover_image, toolbar._radio_cover)):
+                self.assertIs(image.props.paintable._texture, controller._fallback)
+            self.assertEqual(self.player.props.state, Playback.PLAYING)
+            self.assertEqual(self.player.queue_songs(), queue)
+            self.assertEqual(self.server.requests, ['/live'])
+            self.player.stop()
+            self.assertIs(toolbar._cover_image.props.paintable._texture,
+                          toolbar._radio_cover._fallback)
+            self.player.play_queue_position(0)
+            self.assertTrue(fixture.spin(2, lambda: self.player.props.state == Playback.PLAYING))
+            self.assertIsNone(toolbar._radio_cover._station)
+            self.assertIs(toolbar._cover_image.props.paintable, toolbar._cover_paintable)
 
     def test_radio_preserves_queue_eq_and_resume_position(self):
         self.player.set_volume(.35)
@@ -455,7 +496,10 @@ class RadioTests(unittest.TestCase):
             api.data = payload(cov='cover.jpg')
             api.art_data = thumbnail()
             view = RadioView(self.app)
-            window = Gtk.Window(child=view)
+            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            body.append(view)
+            body.append(toolbar)
+            window = Gtk.Window(child=body)
             window.present()
             self.addCleanup(window.destroy)
             fixture.spin(.2)
@@ -464,7 +508,7 @@ class RadioTests(unittest.TestCase):
             self.start_radio()
             self.assertTrue(fixture.spin(3, lambda: self.player.props.radio_metadata and self.player.props.radio_metadata.cover))
             cover = self.player.props.radio_metadata.cover
-            self.assertIs(toolbar._cover_image.props.paintable, cover)
+            self.assertIs(toolbar._cover_image.props.paintable._texture, cover)
             self.assertIs(view._cover.props.paintable._texture, cover)
             window.set_visible(False)
             fixture.spin(.1)
@@ -482,7 +526,9 @@ class RadioTests(unittest.TestCase):
             fixture.spin(.1)
             self.assertEqual(self.player.props.radio_metadata, RadioMetadata('Next song', 'VIANNEY'))
             self.assertEqual(toolbar._title_label.props.label, 'Next song')
-            self.assertEqual(toolbar._cover_image.props.icon_name, 'music-radio-symbolic')
+            self.assertIsNone(toolbar._cover_image.props.paintable._texture)
+            self.assertEqual(toolbar._cover_image.props.paintable.props.icon_type,
+                             DefaultIconType.RADIO)
             self.assertIsNone(view._cover.props.paintable._texture)
             self.assertEqual(view._cover.props.paintable.props.icon_type,
                              DefaultIconType.RADIO)
@@ -496,7 +542,7 @@ class RadioTests(unittest.TestCase):
             self.assert_disconnected()
             self.assertIsNone(self.player.props.radio_metadata)
             reference = weakref.ref(view)
-            window.set_child(None)
+            body.remove(view)
             fixture.spin(.1)
             del view
             gc.collect()

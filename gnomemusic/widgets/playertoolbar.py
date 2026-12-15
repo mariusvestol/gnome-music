@@ -73,6 +73,7 @@ class PlayerToolbar(Gtk.ActionBar):
             self._cover_image, ArtSize.SMALL, DefaultIconType.ALBUM)
         self._cover_paintable = self._cover_image.props.paintable
         self._book_cover = None
+        self._radio_cover = None
 
         self._tooltip = TwoLineTip()
 
@@ -235,6 +236,8 @@ class PlayerToolbar(Gtk.ActionBar):
         coresong = player.props.current_song
         radio = player.props.radio_mode
         book = player.props.audiobook
+        if not radio and self._radio_cover is not None:
+            self._radio_cover.set_station(None)
         if book is None and self._book_cover is not None:
             self._book_cover.set_book(None)
         self.scale_and_timer.props.visible = not radio
@@ -259,8 +262,6 @@ class PlayerToolbar(Gtk.ActionBar):
             self._title_label.props.label = title
             self._tooltip.props.title = title
             self._cover_paintable.props.coreobject = None
-            self._cover_image.set_from_icon_name('music-radio-symbolic')
-            self._cover_image.props.pixel_size = 36
             self._update_radio_status()
             return
         if coresong is None:
@@ -306,12 +307,10 @@ class PlayerToolbar(Gtk.ActionBar):
             self._artist_label.props.label = subtitle
             self._tooltip.props.title = title
             self._tooltip.props.subtitle = subtitle
-            if metadata and metadata.cover:
-                self._cover_image.set_from_paintable(metadata.cover)
-                self._cover_image.props.pixel_size = ArtSize.SMALL.width
-            else:
-                self._cover_image.set_from_icon_name('music-radio-symbolic')
-                self._cover_image.props.pixel_size = 36
+            if self._radio_cover is None:
+                from gnomemusic.radiocover import RadioCover
+                self._radio_cover = RadioCover(self._cover_image, self._player)
+            self._radio_cover.set_station(self._player.props.radio_station)
 
     @Gtk.Template.Callback()
     def _on_tooltip_query(self, widget, x, y, kb, tooltip, data=None):
