@@ -10,8 +10,16 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 from gnomemusic.audiobooks import (
     check_audio_match, format_time, load_transcript)
 from gnomemusic.audiobookfiles import FolderLibrary
+from gnomemusic.coverpaintable import CoverPaintable
+from gnomemusic.utils import ArtSize, DefaultIconType
 from gnomemusic.gstplayer import Playback
 from gnomemusic.widgets.readerscroll import ReaderScroll
+
+
+class BookEntry(GObject.GObject):
+    def __init__(self, book):
+        super().__init__()
+        self.book = book
 
 
 class TextEntry(GObject.GObject):
@@ -100,12 +108,17 @@ class AudiobooksView(Adw.Bin):
         header.append(Gtk.Label(label=_('Audiobooks'), xalign=0,
                                 hexpand=True, css_classes=['title-1']))
         body.append(header)
-        body.append(Gtk.Label(
-            label=str(self._player.audiobooks.folder), xalign=0,
-            selectable=True, wrap=True, css_classes=['dim-label']))
-        self._shelf = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
-                                  css_classes=['boxed-list'])
-        body.append(self._shelf)
+        self._books = Gio.ListStore.new(BookEntry)
+        factory = Gtk.SignalListItemFactory()
+        factory.connect('bind', self._bind_book)
+        factory.connect('unbind', lambda _, item: item.set_child(None))
+        self._shelf = Gtk.GridView(
+            model=Gtk.NoSelection.new(self._books), factory=factory,
+            min_columns=1, max_columns=5, css_classes=['audiobook-shelf'])
+        self._shelf_scroll = Gtk.ScrolledWindow(
+            hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True,
+            child=self._shelf)
+        body.append(self._shelf_scroll)
         self._empty = Adw.StatusPage(
             title=_('A Little Time for a Book'),
             icon_name='audio-x-generic-symbolic',
@@ -117,9 +130,8 @@ class AudiobooksView(Adw.Bin):
             label=_('Resume Music'), halign=Gtk.Align.START)
         self._resume.connect('clicked', lambda *_: self._player.resume_music())
         body.append(self._resume)
-        self._stack.add_named(Gtk.ScrolledWindow(
-            hscrollbar_policy=Gtk.PolicyType.NEVER,
-            child=Adw.Clamp(maximum_size=1000, child=body)), 'shelf')
+        self._stack.add_named(
+            Adw.Clamp(maximum_size=1200, child=body), 'shelf')
 
     def _build_reader(self):
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
@@ -178,32 +190,43 @@ class AudiobooksView(Adw.Bin):
         self._stack.add_named(
             Adw.Clamp(maximum_size=900, child=page), 'reader')
 
-    def _shelf_refresh(self):
+    def _bind_book(self, factory, item):
         from gnomemusic.audiobookart import BookCover
 
+        book = item.props.item.book
+        subtitle = (_('Finished') if book.finished else
+                    _('Continue from {}').format(format_time(book.position))
+                    if book.position > 0 else _('Ready to Listen'))
+        button = Gtk.Button(
+            css_classes=['home-album', 'flat'], halign=Gtk.Align.CENTER,
+            valign=Gtk.Align.START, tooltip_text=book.title)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        size = ArtSize.MEDIUM
+        image = Gtk.Image(width_request=size.width, height_request=size.height,
+                          halign=Gtk.Align.CENTER)
+        frame = CoverPaintable.new_for_image(image, size, DefaultIconType.BOOK)
+        BookCover(image, size.width, frame=frame).set_book(book)
+        content.append(image)
+        content.append(Gtk.Label(
+            label=book.title, xalign=0, max_width_chars=22,
+            ellipsize=Pango.EllipsizeMode.END, css_classes=['heading']))
+        content.append(Gtk.Label(
+            label=subtitle, xalign=0, max_width_chars=22,
+            ellipsize=Pango.EllipsizeMode.END, css_classes=['dim-label']))
+        button.props.child = content
+        button.connect('clicked', lambda *_: self.open_book(book))
+        item.props.child = button
+
+    def _shelf_refresh(self):
         try:
             books = self._player.audiobooks.library.books
         except (OSError, ValueError, RecursionError) as error:
             self._toast(str(error))
             return
-        while self._shelf.get_first_child():
-            self._shelf.remove(self._shelf.get_first_child())
-        for book in books:
-            subtitle = (_('Finished') if book.finished else
-                        _('Continue from {}').format(
-                            format_time(book.position))
-                        if book.position > 0 else _('Ready to Listen'))
-            row = Adw.ActionRow(title=book.title, subtitle=subtitle,
-                                use_markup=False, activatable=True)
-            image = Gtk.Image(width_request=74, height_request=74,
-                              margin_end=8, margin_top=8, margin_bottom=8)
-            BookCover(image).set_book(book)
-            row.add_prefix(image)
-            row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
-            row.connect('activated', lambda _, b=book: self.open_book(b))
-            self._shelf.append(row)
+        self._books.splice(
+            0, self._books.get_n_items(), [BookEntry(book) for book in books])
         self._empty.props.visible = not books
-        self._shelf.props.visible = bool(books)
+        self._shelf_scroll.props.visible = bool(books)
 
     def _toast(self, message):
         self._app.props.window.show_toast(message)

@@ -38,7 +38,9 @@ the existing GTK/libadwaita interface and adds:
   Home's **Discover Artists → See All**, **Less Played → See All** and
   **Explore Genres → See All** open the complete collections.
 - **Audiobooks**: local MP3 books with per-book resume, 15-second skips and
-  optional JSON chapters and synchronized text. The reader uses your chosen
+  optional JSON chapters and synchronized text. The shelf shows album-style
+  cover cards with titles and listening progress; click one to open the reader.
+  The reader uses your chosen
   light/dark accent color. Available from Audiobooks (Alt+4), including when
   the music library is empty or Tracker is unavailable. See the guide below.
 - **Genres**: colorful rounded cards open collections of albums, circular
@@ -220,7 +222,7 @@ this folder also removes its saved catalog entry.
 ```
 
 Place **`cover.jpg` or `cover.png` beside the MP3** to show a cover in the
-audiobook list and bottom player, with or without JSON. `cover.jpeg` also works;
+audiobook shelf and bottom player, with or without JSON. `cover.jpeg` also works;
 names are case-insensitive, with JPG preferred if several are present. A cover
 applies to the books directly in that folder, including linked MP3 files.
 Adding, replacing or removing it updates the artwork while Audiobooks is open;

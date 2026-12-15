@@ -132,10 +132,11 @@ class BookCover:
     _textures: weakref.WeakValueDictionary[
         tuple[str, str, int], Gdk.Texture] = weakref.WeakValueDictionary()
 
-    def __init__(self, image, size=74):
+    def __init__(self, image, size=74, *, frame=None):
         image._audiobook_cover = self
         self._image = weakref.ref(image)
         self._size = size
+        self._frame = frame
         self._source = None
         self._request = None
         self._handler = 0
@@ -159,8 +160,13 @@ class BookCover:
     def _placeholder(self):
         image = self._image()
         if image is not None:
-            image.set_from_icon_name('audio-x-generic-symbolic')
-            image.props.pixel_size = 36
+            if self._frame is not None:
+                self._frame.set_texture(None)
+                image.props.paintable = self._frame
+                image.props.pixel_size = self._size
+            else:
+                image.set_from_icon_name('audio-x-generic-symbolic')
+                image.props.pixel_size = 36
         self._texture = None
         self._paintable = None
 
@@ -208,8 +214,12 @@ class BookCover:
     def _show(self, texture):
         self._loaded = True
         self._texture = texture
-        self._paintable = (BookCoverPaintable(texture, self._size)
-                           if texture is not None else None)
+        if self._frame is not None:
+            self._frame.set_texture(texture)
+            self._paintable = self._frame
+        else:
+            self._paintable = (BookCoverPaintable(texture, self._size)
+                               if texture is not None else None)
         image = self._image()
         if image is not None and self._paintable is not None:
             image.set_from_paintable(self._paintable)

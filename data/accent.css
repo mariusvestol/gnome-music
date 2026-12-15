@@ -91,6 +91,10 @@ link:visited {
 
 /* Read-along emphasizes words, including under fixed-color custom themes.
  * Constant font weight and padding avoid reflow at every passage change. */
+.audiobook-shelf {
+  background-color: transparent;
+}
+
 .audiobook-reader,
 .audiobook-reader > row,
 .audiobook-reader > row:hover,
