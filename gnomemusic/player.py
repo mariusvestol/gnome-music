@@ -425,6 +425,11 @@ class Player(GObject.GObject):
     def radio_mode(self):
         return self.props.radio_station is not None
 
+    @GObject.Property(type=float, default=1.,
+                      flags=GObject.ParamFlags.READABLE)
+    def playback_rate(self):
+        return self._gst_player.playback_rate
+
     @GObject.Property(type=CoreSong, flags=GObject.ParamFlags.READABLE)
     def queue_song(self):
         """The local queue's anchor, retained while listening to radio."""

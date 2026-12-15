@@ -114,6 +114,15 @@ link:visited {
 .audiobook-reader > row:focus-visible .audiobook-text {
   color: @accent_color;
 }
+.audiobook-reader > row .audiobook-text.current-passage {
+  color: mix(@accent_color, @window_fg_color, 0.18);
+}
+
+menubutton.book-speed > button {
+  border-radius: 999px;
+  min-width: 40px;
+  font-weight: 600;
+}
 
 /* Chapter navigation shares the queue sidebar, with quiet part headings. */
 .chapter-panel { background-color: @window_bg_color; }

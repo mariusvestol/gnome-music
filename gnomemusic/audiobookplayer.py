@@ -3,6 +3,7 @@
 
 from gettext import gettext as _
 from pathlib import Path
+import math
 import time
 
 from gi.repository import GLib
@@ -20,6 +21,26 @@ class AudiobookPlayer:
         self.library = BookLibrary(path)
         self._last_save = 0.
         self._resume_pending = False
+
+    @property
+    def speed(self):
+        return self.player._settings.get_double('audiobook-speed')
+
+    def set_speed(self, speed):
+        if not math.isfinite(speed) or not .5 <= speed <= 2.:
+            return False
+        player = self.player
+        error = _(
+            'Unable to change playback speed. Try again after loading.')
+        if (player.props.audiobook is not None
+                and not player._gst_player.set_playback_rate(speed)):
+            player.props.audiobook_status = error
+            return False
+        if player.props.audiobook_status == error:
+            player.props.audiobook_status = ''
+        player._settings.set_double('audiobook-speed', speed)
+        player.notify('playback-rate')
+        return True
 
     def select(self, book):
         """Prepare a different book for the toolbar without autoplay."""
@@ -43,6 +64,11 @@ class AudiobookPlayer:
         player.props.audiobook = book
         player.props.audiobook_status = ''
         player._gst_player.set_sequential_mode(True)
+        if not self.set_speed(self.speed):
+            player._settings.set_double('audiobook-speed', 1.)
+            player.props.audiobook_status = _(
+                'Playback speed is unavailable. Playing at normal speed.')
+            player.notify('playback-rate')
         player.emit('song-changed')
         player._queue_changed()
         if not Path(book.audio).is_file():
@@ -54,7 +80,7 @@ class AudiobookPlayer:
         if book.duration > 0:
             target = min(target, max(0., book.duration - .1))
         book.finished = False
-        self._resume_pending = target > 0
+        self._resume_pending = target > 0 or player.props.playback_rate != 1.
         player._gst_player.props.state = Playback.LOADING
         player._gst_player.props.url = book.uri
         player._gst_player.seek_when_ready(target)
@@ -104,4 +130,5 @@ class AudiobookPlayer:
         self.player.props.audiobook = None
         self.player.props.audiobook_status = ''
         self.player._gst_player.set_sequential_mode(False)
+        self.player.notify('playback-rate')
         self._resume_pending = False

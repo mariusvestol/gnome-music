@@ -7,13 +7,14 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 import weakref
 
 import test_queue_audio as fixture
-from gi.repository import Adw, Gst, Gtk
+from gi.repository import Adw, GLib, Gst, Gtk
 
 from gnomemusic.audiobooks import (
     BookLibrary, check_audio_match, load_transcript, prepare_import, read_json)
@@ -214,6 +215,130 @@ class AudiobookPlaybackTests(unittest.TestCase):
             self.player.props.state == Playback.PLAYING
             and self.player.get_position() >= 4.9))
 
+    def test_speed_menu_pause_seek_persistence_and_music_reset(self):
+        toolbar = PlayerToolbar()
+        toolbar.props.player = self.player
+        self.assertFalse(toolbar._book_speed.props.visible)
+        self.start_book(3)
+        self.player.pause()
+        self.assertTrue(fixture.spin(2, lambda: self.player.props.state == Playback.PAUSED))
+        self.assertTrue(toolbar._book_speed.props.visible)
+        toolbar._book_speed._action.activate(GLib.Variant('d', 1.5))
+        self.assertTrue(fixture.spin(2, lambda: not self.player._gst_player._active._seek))
+        self.assertEqual(toolbar._book_speed.props.label, '1.5×')
+        self.assertEqual(self.player.props.playback_rate, 1.5)
+        self.assertEqual(self.player.props.state, Playback.PAUSED)
+        self.assertAlmostEqual(self.player.get_position(), 3, delta=.15)
+        self.player.set_position(5)
+        self.assertTrue(fixture.spin(2, lambda: not self.player._gst_player._active._seek))
+        self.assertAlmostEqual(self.player.get_position(), 5, delta=.05)
+        self.assertEqual(self.player.props.state, Playback.PAUSED)
+        mpris = MPRIS.__new__(MPRIS)
+        mpris._player = self.player
+        props = mpris._get_all(MPRIS.MEDIA_PLAYER2_PLAYER_IFACE)
+        self.assertEqual(props['Rate'].unpack(), 1.5)
+        self.assertEqual(props['MinimumRate'].unpack(), .5)
+        self.assertEqual(props['MaximumRate'].unpack(), 2.)
+        mpris._set(MPRIS.MEDIA_PLAYER2_PLAYER_IFACE, 'Rate', .75)
+        self.assertEqual(toolbar._book_speed.props.label, '0.75×')
+        self.player.play_queue_position(0)
+        self.assertTrue(fixture.spin(2, lambda: self.player.props.state == Playback.PLAYING))
+        self.assertFalse(toolbar._book_speed.props.visible)
+        self.assertEqual(self.player.props.playback_rate, 1.)
+        self.assertTrue(all(deck._tempo is None for deck in self.player._gst_player._decks))
+        self.player._audiobooks = AudiobookPlayer(self.player, self.catalog, self.folder)
+        self.start_book(0)
+        self.assertEqual(self.player.props.playback_rate, .75)
+        self.assertEqual(self.player.audiobooks.speed, .75)
+
+    def test_speed_advances_media_time_and_reader_at_slow_and_fast_rates(self):
+        self.book.transcript = str(self.folder / 'book.json')
+        Path(self.book.transcript).write_text(json.dumps(document(count=12)))
+        view = AudiobooksView(self.app)
+        window = Gtk.Window(child=view)
+        window.present()
+        try:
+            view.open_book(self.book)
+            self.assertTrue(fixture.spin(3, lambda: view._transcript is not None))
+            self.player.play_audiobook(self.book)
+            for rate in (.5, 2.):
+                with self.subTest(rate=rate):
+                    self.assertTrue(self.player.audiobooks.set_speed(rate))
+                    self.player.set_position(3)
+                    self.assertTrue(fixture.spin(3, lambda:
+                        not self.player._gst_player._active._seek
+                        and not self.player.audiobooks._resume_pending))
+                    start = self.player.get_position()
+                    clock = time.monotonic()
+                    fixture.spin(.65)
+                    elapsed = time.monotonic() - clock
+                    self.assertAlmostEqual(self.player.get_position() - start,
+                                           elapsed * rate, delta=.15)
+                    self.player.pause()
+                    self.assertTrue(fixture.spin(2, lambda: self.player.props.state == Playback.PAUSED))
+                    view._update_position()
+                    self.assertEqual(view._active,
+                        view._transcript.segment_at(self.player.get_position()))
+                    self.assertAlmostEqual(BookLibrary(self.catalog).books[0].position,
+                                           self.player.get_position(), delta=.15)
+                    self.player.play_audiobook(self.book)
+        finally:
+            window.destroy()
+
+    def test_speed_keeps_decoded_voice_pitch(self):
+        sink = Gst.ElementFactory.make('appsink')
+        sink.props.caps = Gst.Caps.from_string(
+            'audio/x-raw,format=S16LE,rate=8000,channels=1,layout=interleaved')
+        sink.props.sync = False
+        sink.props.max_buffers = 2
+        self.player._gst_player._active._player.props.audio_sink = sink
+        completed = []
+        self.player.connect('seek-finished', lambda *_: completed.append(True))
+        for rate in (.5, 2.):
+            with self.subTest(rate=rate):
+                self.player.stop()
+                completed.clear()
+                self.assertTrue(self.player.audiobooks.set_speed(rate))
+                self.player.play_audiobook(self.book, 2)
+                self.assertTrue(fixture.spin(3, lambda: bool(completed)))
+                samples = array('h')
+                while len(samples) < 10000:
+                    sample = sink.emit('try-pull-sample', Gst.SECOND)
+                    self.assertIsNotNone(sample)
+                    buffer = sample.get_buffer()
+                    samples.frombytes(buffer.extract_dup(0, buffer.get_size()))
+                if sys.byteorder != 'little':
+                    samples.byteswap()
+                # Measure steady speech pitch after the native overlap and
+                # MP3 decoder have settled following the flushing rate seek.
+                samples = samples[2000:10000]
+                crossings = [n-a/(b-a) for n, (a, b) in
+                             enumerate(zip(samples, samples[1:])) if a < 0 <= b]
+                frequency = (len(crossings)-1)*8000/(crossings[-1]-crossings[0])
+                self.assertAlmostEqual(frequency, 250., delta=2.)
+
+    def test_invalid_speed_and_failed_rate_change_keep_existing_setting(self):
+        self.start_book()
+        for value in (0, -.5, 3, float('nan'), float('inf')):
+            self.assertFalse(self.player.audiobooks.set_speed(value))
+        with patch.object(self.player._gst_player, 'set_playback_rate', return_value=False):
+            self.assertFalse(self.player.audiobooks.set_speed(2.))
+        self.assertEqual(self.player.audiobooks.speed, 1.)
+        self.assertEqual(self.player.props.playback_rate, 1.)
+        self.assertEqual(self.player.props.state, Playback.PLAYING)
+        self.assertTrue(self.player.audiobooks.set_speed(1.25))
+        self.assertEqual(self.player.props.audiobook_status, '')
+
+    def test_missing_tempo_filter_falls_back_to_normal_playback(self):
+        self.player.audiobooks.set_speed(1.5)
+        with patch('gnomemusic.gstplayer.Gst.ElementFactory.make', return_value=None):
+            self.start_book()
+        self.assertEqual(self.player.props.playback_rate, 1.)
+        self.assertEqual(self.player.audiobooks.speed, 1.)
+        self.assertIn('normal speed', self.player.props.audiobook_status)
+        self.assertIsNone(self.player._gst_player._active._tempo)
+        self.assertTrue(fixture.spin(2, lambda: self.player.get_position() > .1))
+
     def test_music_queue_survives_book_radio_and_music_switches(self):
         fixture.QueueAudioTests.start(self)
         fixture.spin(.3)
@@ -294,6 +419,7 @@ class AudiobookPlaybackTests(unittest.TestCase):
                 self.assertAlmostEqual(decoded_time, target, delta=.08)
 
     def test_eos_ignores_music_repeat_and_never_starts_queue(self):
+        self.player.audiobooks.set_speed(2.)
         self.player.props.repeat_mode = RepeatMode.ALL
         self.app.props.settings.set_double('crossfade-seconds', 4.)
         # Observe startup before the short ending; under load, EOS can arrive

@@ -124,6 +124,9 @@ class PlayerToolbar(Gtk.ActionBar):
         self._progress_scale.props.player = self._player
         self._volume_control = VolumeControl(player)
         self._menu_box.prepend(self._volume_control)
+        from gnomemusic.widgets.audiobookspeed import AudiobookSpeed
+        self._book_speed = AudiobookSpeed(player)
+        self._menu_box.prepend(self._book_speed)
 
         self._player.connect('song-changed', self._update_view)
         self._player.connect(

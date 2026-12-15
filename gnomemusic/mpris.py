@@ -295,6 +295,8 @@ class MPRIS(DBusInterface):
         self._player.connect('notify::volume', self._on_volume_changed)
         self._player.connect('notify::muted', self._on_volume_changed)
         self._player.connect(
+            'notify::playback-rate', self._on_playback_rate_changed)
+        self._player.connect(
             'notify::radio-metadata', self._on_radio_metadata_changed)
 
         self._coremodel = app.props.coremodel
@@ -871,13 +873,15 @@ class MPRIS(DBusInterface):
             return {
                 'PlaybackStatus': GLib.Variant('s', playback_status),
                 'LoopStatus': GLib.Variant('s', self._get_loop_status()),
-                'Rate': GLib.Variant('d', 1.0),
+                'Rate': GLib.Variant('d', self._player.props.playback_rate),
                 'Volume': GLib.Variant('d', self._get_volume()),
                 'Shuffle': GLib.Variant('b', is_shuffle),
                 'Metadata': GLib.Variant('a{sv}', self._get_metadata()),
                 'Position': GLib.Variant('x', position_msecond),
-                'MinimumRate': GLib.Variant('d', 1.0),
-                'MaximumRate': GLib.Variant('d', 1.0),
+                'MinimumRate': GLib.Variant(
+                    'd', .5 if self._player.props.audiobook else 1.),
+                'MaximumRate': GLib.Variant(
+                    'd', 2. if self._player.props.audiobook else 1.),
                 'CanGoNext': GLib.Variant('b', self._player.props.has_next),
                 'CanGoPrevious': GLib.Variant('b', has_previous),
                 'CanPlay': GLib.Variant('b', can_play),
@@ -913,7 +917,8 @@ class MPRIS(DBusInterface):
                 pass
         elif interface_name == MPRIS.MEDIA_PLAYER2_PLAYER_IFACE:
             if property_name == 'Rate':
-                pass
+                if self._player.props.audiobook is not None:
+                    self._player.audiobooks.set_speed(new_value)
             elif property_name == 'Volume':
                 self._player.set_volume(new_value)
             elif property_name == 'LoopStatus':
@@ -945,6 +950,14 @@ class MPRIS(DBusInterface):
         self._properties_changed(
             MPRIS.MEDIA_PLAYER2_PLAYER_IFACE,
             {'Volume': GLib.Variant('d', self._get_volume())}, [])
+
+    def _on_playback_rate_changed(self, *args):
+        book = self._player.props.audiobook is not None
+        self._properties_changed(
+            MPRIS.MEDIA_PLAYER2_PLAYER_IFACE, {
+                'Rate': GLib.Variant('d', self._player.props.playback_rate),
+                'MinimumRate': GLib.Variant('d', .5 if book else 1.),
+                'MaximumRate': GLib.Variant('d', 2. if book else 1.)}, [])
 
     def _properties_changed(self, interface_name, changed_properties,
                             invalidated_properties):

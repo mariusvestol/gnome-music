@@ -256,6 +256,14 @@ Hover emphasizes
 the words without a background block. System animation preferences are
 respected; scrolling manually cancels the current movement.
 
+The small **1×** menu beside the player controls sets audiobook speed from
+**0.5× to 2×**. The choice is saved between books and app launches. Speech
+keeps its pitch, and text, chapters and saved positions continue to use the
+original MP3 timeline. Changing speed while paused keeps playback paused.
+Music and radio return to normal speed. The native GStreamer tempo filter
+is created only for the audiobook deck and removed when leaving audiobook
+playback; there are no additional timers, services or runtime packages.
+
 Books use GStreamer's accurate seeking for resume, chapters and the seek bar.
 Approximate MP3 seeking can play the wrong audio while reporting the requested
 time, even in a constant-bitrate file with a coarse Xing/Info table. The first

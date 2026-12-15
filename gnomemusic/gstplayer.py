@@ -77,6 +77,9 @@ class GstPlayer(GObject.GObject):
         self._log = application.props.log
         self._seek = False
         self._accurate_seek = False
+        self._rate = 1.
+        self._tempo = None
+        self._filter_bin = None
         self._tick = 0
         self._radio = False
         self._radio_metadata_reader = None
@@ -164,6 +167,7 @@ class GstPlayer(GObject.GObject):
         self._equalizer = elements[names.index('equalizer-10bands')]
         self._limiter = elements[names.index('rglimiter')]
         self._filter_bin = audio_filter
+        self._filter_output = elements[-1]
         self._update_equalizer()
         self._player.set_property('audio-filter', audio_filter)
 
@@ -231,11 +235,53 @@ class GstPlayer(GObject.GObject):
             self.notify('state')
 
     def seek_when_ready(self, seconds):
-        self._resume_position = seconds if seconds > 0 else None
+        self._resume_position = (
+            seconds if seconds > 0 or self._rate != 1. else None)
 
-    def set_accurate_seek(self, enabled):
-        """Books need decoded audio to match transcript timestamps."""
+    def set_audiobook_mode(self, enabled):
+        """Configure a stopped deck; music never retains the tempo filter."""
         self._accurate_seek = enabled
+        if enabled and self._tempo is None and self._filter_bin is not None:
+            tempo = Gst.ElementFactory.make('scaletempo')
+            if tempo is not None:
+                self._filter_bin.add(tempo)
+                self._limiter.unlink(self._filter_output)
+                if (self._limiter.link(tempo)
+                        and tempo.link(self._filter_output)):
+                    self._tempo = tempo
+                else:
+                    self._limiter.unlink(tempo)
+                    tempo.unlink(self._filter_output)
+                    self._filter_bin.remove(tempo)
+                    self._limiter.link(self._filter_output)
+        elif not enabled:
+            self._rate = 1.
+            if self._tempo is not None:
+                self._limiter.unlink(self._tempo)
+                self._tempo.unlink(self._filter_output)
+                self._filter_bin.remove(self._tempo)
+                self._tempo = None
+                self._limiter.link(self._filter_output)
+
+    @property
+    def playback_rate(self):
+        return self._rate
+
+    def set_playback_rate(self, rate):
+        """Apply a pitch-preserving rate at the current media position."""
+        if rate != 1. and self._tempo is None:
+            return False
+        previous = self._rate
+        if rate == previous:
+            return True
+        self._rate = rate
+        if (self.props.state in (Playback.PLAYING, Playback.PAUSED)
+                and self._resume_position is None):
+            position = self.props.position
+            if position < 0 or not self.seek(position):
+                self._rate = previous
+                return False
+        return True
 
     def _emit_for_generation(self, generation, signal, *args):
         # Streaming-thread callbacks may already be queued when Stop runs.
@@ -475,9 +521,11 @@ class GstPlayer(GObject.GObject):
         # ACCURATE lets the native parser build/reuse its frame index.
         flags = (Gst.SeekFlags.ACCURATE if self._accurate_seek
                  else Gst.SeekFlags.KEY_UNIT)
-        self._seek = self._player.seek_simple(
-            Gst.Format.TIME, Gst.SeekFlags.FLUSH | flags,
-            int(seconds * Gst.SECOND))
+        self._seek = self._player.seek(
+            self._rate, Gst.Format.TIME, Gst.SeekFlags.FLUSH | flags,
+            Gst.SeekType.SET, int(seconds * Gst.SECOND),
+            Gst.SeekType.NONE, -1)
+        return self._seek
 
     def _start_plugin_installation(
             self, missing_plugin_messages, confirm_search):

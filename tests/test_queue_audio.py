@@ -71,7 +71,7 @@ class QueueAudioTests(unittest.TestCase):
     def setUp(self):
         CALLBACK_ERRORS.clear()
         settings = Gio.Settings.new('org.gnome.Music')
-        for key in ('repeat', 'crossfade-seconds', 'equalizer-enabled', 'equalizer-bands', 'equalizer-preamp', 'replaygain', 'volume', 'muted'):
+        for key in ('repeat', 'crossfade-seconds', 'equalizer-enabled', 'equalizer-bands', 'equalizer-preamp', 'replaygain', 'volume', 'muted', 'audiobook-speed'):
             settings.reset(key)
         store = Gio.ListStore.new(CoreSong)
         ordered = Gtk.SortListModel.new(store, None)
