@@ -241,6 +241,10 @@ class QueuePanel(Gtk.Box):
 
     def _refresh(self, *args):
         current = self._player.props.queue_song
+        change = getattr(self._player, 'queue_edit', None)
+        if change is not None and current is self._current_song:
+            if self._apply_edit(*change):
+                return
         self._now_label.props.label = (
             _('Music on Hold') if (self._player.props.radio_mode
                                    or self._player.props.audiobook is not None)
@@ -283,6 +287,27 @@ class QueuePanel(Gtk.Box):
             self._entries.splice(
                 start, removed, [QueueEntry(song, manual)
                                  for song, manual in added])
-        self._count.props.label = _('%d songs upcoming') % len(upcoming)
-        self._clear.props.sensitive = bool(upcoming)
-        self._stack.set_visible_child_name('queue' if upcoming else 'empty')
+        self._update_count(len(upcoming))
+
+    def _apply_edit(self, size, old_manual, start, removed, added, manual):
+        """Map the changed song range onto rows, including the drop gap."""
+        old_gap = size > old_manual
+        if len(self._entries) != size + old_gap:
+            return False
+        new_size = size - removed + len(added)
+        row = start + (start > old_manual)
+        stop = start + removed
+        if old_gap and stop >= old_manual:
+            stop += 1
+        entries = [QueueEntry(song, i < manual)
+                   for i, song in enumerate(added, start)]
+        if new_size > manual and start <= manual <= start + len(added):
+            entries.insert(manual - start, QueueEntry(None, True))
+        self._entries.splice(row, stop - row, entries)
+        self._update_count(new_size)
+        return True
+
+    def _update_count(self, count):
+        self._count.props.label = _('%d songs upcoming') % count
+        self._clear.props.sensitive = bool(count)
+        self._stack.set_visible_child_name('queue' if count else 'empty')

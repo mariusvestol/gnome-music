@@ -83,7 +83,7 @@ class LauncherTests(InstallSandbox):
 
     def test_optional_c_build_and_compiler_failure(self):
         (self.source / 'native').symlink_to(ROOT / 'native', target_is_directory=True)
-        binary = self.source / '.local-build/freshness.so'
+        binary = self.source / '.local-build/music-core.so'
         original_path = self.env['PATH']
         bindir = self.root / 'bin'
         bindir.mkdir()

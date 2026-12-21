@@ -202,17 +202,21 @@ The application uses its own ID and settings path, `/org/gnome/Music/Mod/`.
 It shares the music library and saved playlists with GNOME Music. The queue
 is temporary and lasts for the current app session; sound settings persist.
 
-## Native shuffle and listening history
+## Native queue, shuffle and listening history
 
-The desktop and terminal share a small C library for freshness scoring and
-shuffling. It processes timestamps and song positions in batches. Music still
-owns the tracks, manual queue, selected song, settings and audio output.
+The desktop and terminal share a small C library for queue edits, navigation,
+freshness scoring and shuffle. The library calculates which rows to change
+and where the manual queue ends. The player and queue panel update just the
+affected rows. Python keeps track of individual copies of each song, so
+adding a song twice still gives you two independent entries. The library
+keeps no queue of its own and runs inside the player process.
+
 Less Played uses the same time decay as shuffle. Only the random order varies
-between implementations.
+between the C and Python implementations.
 
 With a C11 compiler (`cc`) and standard C headers available, `./install.sh`,
 `./install-terminal.sh` and `./run-local --build-only` build
-`.local-build/freshness.so`. Regular launches never compile C. The player
+`.local-build/music-core.so`. Regular launches never compile C. The player
 loads the library on first use. If the library is missing, incompatible or
 older than the source, Music uses its Python implementation. After updating,
 rebuild and close all Music windows and terminal clients once to load the new
@@ -220,13 +224,16 @@ code. This ends the current session and discards its temporary queue.
 
 Set `MUSIC_DISABLE_NATIVE=1` when launching the first client to force Python
 for that session. Compare the two paths locally with synthetic song metadata.
-The benchmark reports median CPU time per shuffle and process RSS in KiB
-before the first shuffle and after the timed runs. It does not play audio.
+The benchmarks report median CPU time and process RSS in KiB without playing
+audio. The queue benchmark times two additions, one move and two removals
+as a group. It also counts the rows removed and added in the player model.
 
 ```sh
 ./run-local --build-only
 /usr/bin/python3 tests/profile_shuffle.py 1434
 MUSIC_DISABLE_NATIVE=1 /usr/bin/python3 tests/profile_shuffle.py 1434
+/usr/bin/python3 tests/profile_queue.py 1434
+MUSIC_DISABLE_NATIVE=1 /usr/bin/python3 tests/profile_queue.py 1434
 ```
 
 ## Music in a terminal

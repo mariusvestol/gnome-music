@@ -108,8 +108,7 @@ class QueueAudioTests(unittest.TestCase):
         store.splice(0, 0, self.songs)
 
     def tearDown(self):
-        self.player.stop()
-        self.player._playlist._discoverer.stop()
+        self.player.close()
         spin(.08)
         self.assertEqual(CALLBACK_ERRORS, [], str(CALLBACK_ERRORS))
 
@@ -401,6 +400,90 @@ class QueueAudioTests(unittest.TestCase):
         self.assertEqual(self.player.props.position, 0)
         self.assertIs(self.player.props.current_song, duplicate)
 
+    def test_queue_edits_only_splice_the_affected_rows(self):
+        from gnomemusic.widgets.queuepanel import QueuePanel
+        self.app.props.player = self.player
+        self.app.props.window = Mock()
+        for song in self.songs:
+            song._thumbnail = 'generic'
+        self.start()
+        panel = QueuePanel(self.app, self.app.props.window)
+        untouched = panel._entries[-1]
+        changes = []
+        store = self.app.props.coremodel.props.playlist
+        store.connect('items-changed', lambda model, *args: changes.append(args))
+        with patch.object(self.player, 'queue_songs', side_effect=AssertionError):
+            first = self.player.enqueue(self.songs[1])
+            second = self.player.enqueue(self.songs[1], play_next=True)
+            self.player.move_queue_song(2, 1)
+            self.assertIs(panel._entries[0].song, first)
+            self.assertIs(panel._entries[1].song, second)
+            self.assertIsNone(panel._entries[2].song)
+            self.player.remove_queue_song(1)
+            self.player.remove_queue_song(1)
+        self.assertEqual(changes, [(1, 0, 1), (1, 0, 1), (1, 2, 2),
+                                   (1, 1, 0), (1, 1, 0)])
+        self.assertIs(panel._entries[-1], untouched)
+        self.assertIsNone(panel._entries[0].song)
+        self.assertEqual(self.player.manual_queue_songs(), [])
+        self.assertIs(self.player.props.current_song, self.songs[0])
+        self.assertIsNone(self.player.queue_edit)
+
+    def test_mixed_edits_keep_manual_boundary_and_panel_in_sync(self):
+        from gnomemusic.widgets.queuepanel import QueuePanel
+        self.app.props.player = self.player
+        self.app.props.window = Mock()
+        for song in self.songs:
+            song._thumbnail = 'generic'
+        self.start()
+        panel = QueuePanel(self.app, self.app.props.window)
+        rng = random.Random(777)
+        # Include promotion/demotion in place and removal of the last
+        # automatic song, which also removes the gap from the UI.
+        self.player.move_queue_song(1, 1, True)
+        self.assertEqual(len(self.player.manual_queue_songs()), 1)
+        self.player.move_queue_song(2, 2, True)
+        self.assertTrue(all(entry.song for entry in panel._entries))
+        self.player.move_queue_song(2, 2, False)
+        self.assertIsNone(panel._entries[1].song)
+        for _ in range(250):
+            n = len(self.player.queue_songs())
+            action = rng.randrange(5)
+            if n < 3 or (action == 0 and n < 20):
+                self.player.enqueue(rng.choice(self.songs), play_next=rng.choice([True, False]))
+            elif action == 1:
+                self.player.remove_queue_song(rng.randrange(1, n))
+            else:
+                self.player.move_queue_song(rng.randrange(1, n), rng.randrange(1, n+1),
+                                            rng.choice([None, True, False]))
+            songs = self.player.queue_songs()[1:]
+            manual = self.player.manual_queue_songs()
+            self.assertEqual(list(map(id, manual)), list(map(id, songs[:len(manual)])))
+            expected = [(id(s), i < len(manual)) for i, s in enumerate(songs)]
+            if len(manual) < len(songs):
+                expected.insert(len(manual), (id(None), True))
+            self.assertEqual([(id(e.song), e.manual) for e in panel._entries], expected)
+        self.player.clear_queue()
+        self.assertEqual(len(panel._entries), 0)
+
+    def test_navigation_skips_failed_songs_and_stops_if_all_failed(self):
+        playlist = self.player._playlist
+        playlist.set_song(self.songs[0])
+        self.songs[1].props.validation = CoreSong.Validation.FAILED
+        self.assertIs(playlist.get_next(), self.songs[2])
+        self.assertTrue(playlist.next())
+        self.assertIs(playlist.props.current_song, self.songs[2])
+        self.assertTrue(playlist.previous())
+        self.assertIs(playlist.props.current_song, self.songs[0])
+        for song in self.songs:
+            song.props.validation = CoreSong.Validation.FAILED
+        for mode in (RepeatMode.NONE, RepeatMode.ALL, RepeatMode.SONG):
+            playlist.props.repeat_mode = mode
+            self.assertIsNone(playlist.get_next())
+            self.assertFalse(playlist.next())
+            self.assertFalse(playlist.previous())
+            self.assertIs(playlist.props.current_song, self.songs[0])
+
     def test_shuffle_edit_preserves_current_song_and_shuffle_mode(self):
         self.start()
         current = self.player.props.current_song
@@ -642,6 +725,20 @@ class QueueAudioTests(unittest.TestCase):
         self.assertEqual(self.player.manual_queue_songs(), [second])
         self.player.next()
         self.assertTrue(spin(2, lambda: self.player.props.current_song is second))
+
+    def test_edit_manual_queue_between_loading_and_starting_a_source(self):
+        core, results, _ = self._start_search_playback()
+        first = self.player.enqueue(self.songs[2])
+        second = self.player.enqueue(self.songs[0])
+        core.props.active_core_object = results
+        # As in Up Next, a queued duplicate comes before the new source.
+        self.player.remove_queue_song(0)
+        self.assertFalse(any(song is first for song in self.player.queue_songs()))
+        self.assertIs(self.player.manual_queue_songs()[0], second)
+        self.player.play(self.songs[0])
+        self.assertIs(self.player.props.current_song, self.songs[0])
+        self.assertIs(self.player.queue_songs()[1], second)
+        self.assertIs(self.player.queue_songs()[2], self.songs[1])
 
     def test_empty_replacement_stops_old_audio_without_losing_manual_choices(self):
         core, results, filtered = self._start_search_playback()
@@ -990,12 +1087,17 @@ class QueueAudioTests(unittest.TestCase):
         self.assertEqual(self.player.props.state, Playback.PLAYING)
         self.assertLess(self.player.get_position(), .5)
 
+    def test_closed_player_ignores_later_shuffle_changes(self):
+        self.player.close()
+        before = self.player.props.repeat_mode
+        self.app.props.settings.set_enum('repeat', RepeatMode.SHUFFLE.value)
+        self.assertEqual(self.player.props.repeat_mode, before)
+
     def test_queue_does_not_edit_source_playlist(self):
         from gnomemusic.player import PlayerPlaylist
         self.app.props.search = Search()
         coremodel = CoreModel(self.app)
-        self.player.stop()
-        self.player._playlist._discoverer.stop()
+        self.player.close()
         self.app.props.coremodel = coremodel
         self.player = Player(self.app)
         source = Gio.ListStore.new(CoreSong)
@@ -1011,11 +1113,7 @@ class QueueAudioTests(unittest.TestCase):
         self.assertEqual(len(self.player.queue_songs()), 2)
 
     def _start_search_playback(self, repeat_mode=None):
-        self.player.stop()
-        self.player._playlist._discoverer.stop()
-        # This fixture replaces Player on the same application. The retired
-        # player must not handle shared setting changes against the new core.
-        self.app.props.settings.disconnect_by_func(self.player._on_repeat_mode_changed)
+        self.player.close()
         if repeat_mode is not None:
             self.app.props.settings.set_enum('repeat', repeat_mode.value)
         self.app.props.search = Search()

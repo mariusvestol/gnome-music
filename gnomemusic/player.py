@@ -36,6 +36,7 @@ from gnomemusic.gstplayer import Playback
 from gnomemusic.crossfadeplayer import CrossfadePlayer
 from gnomemusic.freshness import fresh_shuffle
 from gnomemusic.recency import song_penalties
+from gnomemusic.queueorder import Action, plan, step
 
 
 class RepeatMode(Enum):
@@ -98,112 +99,50 @@ class PlayerPlaylist(GObject.GObject):
         self._model = self._coremodel.props.playlist_sort
         self._model_recent = self._coremodel.props.recent_playlist
 
+    def _adjacent(self, direction):
+        return step(len(self._model), self._position, direction,
+                    self.props.repeat_mode.value)
+
     def has_next(self):
-        """Test if there is a song after the current one.
-
-        :return: True if there is a song. False otherwise.
-        :rtype: bool
-        """
-        if self._model.get_n_items() == 0:
-            return False
-        if (self.props.repeat_mode == RepeatMode.SONG
-                or self.props.repeat_mode == RepeatMode.ALL
-                or self.props.position < self._model.get_n_items() - 1):
-            return True
-
-        return False
+        return self._adjacent(1) >= 0
 
     def has_previous(self):
-        """Test if there is a song before the current one.
-
-        :return: True if there is a song. False otherwise.
-        :rtype: bool
-        """
-        if self._model.get_n_items() == 0:
-            return False
-        if (self.props.repeat_mode == RepeatMode.SONG
-                or self.props.repeat_mode == RepeatMode.ALL
-                or (self.props.position <= self._model.get_n_items() - 1
-                    and self.props.position > 0)):
-            return True
-
-        return False
+        return self._adjacent(-1) >= 0
 
     def get_next(self):
-        """Get the next song in the playlist.
-
-        :return: The next CoreSong or None.
-        :rtype: CoreSong
-        """
-        if not self.has_next():
-            return None
-
-        if self.props.repeat_mode == RepeatMode.SONG:
-            next_position = self.props.position
-        elif (self.props.repeat_mode == RepeatMode.ALL
-                and self.props.position == self._model.get_n_items() - 1):
-            next_position = 0
-        else:
-            next_position = self.props.position + 1
-
-        return self._model[next_position]
+        index = self._playable_index(1)
+        return self._model[index] if index >= 0 else None
 
     def next(self):
-        """Go to the next song in the playlist.
-
-        :return: True if the operation succeeded. False otherwise.
-        :rtype: bool
-        """
-        if not self.has_next():
-            return False
-
-        if self.props.repeat_mode == RepeatMode.SONG:
-            next_position = self.props.position
-        elif (self.props.repeat_mode == RepeatMode.ALL
-                and self.props.position == self._model.get_n_items() - 1):
-            next_position = 0
-        else:
-            next_position = self.props.position + 1
-
-        self._model[self.props.position].props.state = CoreSong.State.PLAYED
-        self._position = next_position
-
-        next_song = self._model[next_position]
-        if next_song.props.validation == CoreSong.Validation.FAILED:
-            return self.next()
-
-        self._update_model_recent()
-        next_song.props.state = CoreSong.State.PLAYING
-        self._validate_next_song()
-        return True
+        return self._advance(1)
 
     def previous(self):
-        """Go to the previous song in the playlist.
+        return self._advance(-1)
 
-        :return: True if the operation succeeded. False otherwise.
-        :rtype: bool
-        """
-        if not self.has_previous():
+    def _playable_index(self, direction):
+        # A broken playlist under Repeat All can otherwise recurse forever.
+        size = len(self._model)
+        loop = self.props.repeat_mode
+        index = self._position
+        for _ in range(size):
+            index = step(size, index, direction, loop.value)
+            if index < 0:
+                break
+            if self._model[index].props.validation != CoreSong.Validation.FAILED:
+                return index
+            if loop == RepeatMode.SONG:
+                break
+        return -1
+
+    def _advance(self, direction):
+        index = self._playable_index(direction)
+        if index < 0:
             return False
-
-        if self.props.repeat_mode == RepeatMode.SONG:
-            previous_position = self.props.position
-        elif (self.props.repeat_mode == RepeatMode.ALL
-                and self.props.position == 0):
-            previous_position = self._model.get_n_items() - 1
-        else:
-            previous_position = self.props.position - 1
-
-        self._model[self.props.position].props.state = CoreSong.State.PLAYED
-        self._position = previous_position
-
-        previous_song = self._model[previous_position]
-        if previous_song.props.validation == CoreSong.Validation.FAILED:
-            return self.previous()
-
+        self._model[self._position].props.state = CoreSong.State.PLAYED
+        self._position = index
         self._update_model_recent()
-        self._model[previous_position].props.state = CoreSong.State.PLAYING
-        self._validate_previous_song()
+        self._model[index].props.state = CoreSong.State.PLAYING
+        self._validate_adjacent(direction)
         return True
 
     @GObject.Property(type=int, default=0, flags=GObject.ParamFlags.READABLE)
@@ -256,7 +195,7 @@ class PlayerPlaylist(GObject.GObject):
             song.props.state = CoreSong.State.PLAYING
             self._position = position
             self._validate_song(song)
-            self._validate_next_song()
+            self._validate_adjacent(1)
             self._update_model_recent()
             return song
 
@@ -267,7 +206,7 @@ class PlayerPlaylist(GObject.GObject):
                 coresong.props.state = CoreSong.State.PLAYING
                 self._position = idx
                 self._validate_song(coresong)
-                self._validate_next_song()
+                self._validate_adjacent(1)
                 self._update_model_recent()
                 return coresong
 
@@ -300,31 +239,11 @@ class PlayerPlaylist(GObject.GObject):
         self._validation_songs[url] = coresong
         self._discoverer.discover_uri_async(url)
 
-    def _validate_next_song(self):
-        if self.props.repeat_mode == RepeatMode.SONG:
-            return
-
-        current_position = self.props.position
-        next_position = current_position + 1
-        if next_position == self._model.get_n_items():
-            if self.props.repeat_mode != RepeatMode.ALL:
-                return
-            next_position = 0
-
-        self._validate_song(self._model[next_position])
-
-    def _validate_previous_song(self):
-        if self.props.repeat_mode == RepeatMode.SONG:
-            return
-
-        current_position = self.props.position
-        previous_position = current_position - 1
-        if previous_position < 0:
-            if self.props.repeat_mode != RepeatMode.ALL:
-                return
-            previous_position = self._model.get_n_items() - 1
-
-        self._validate_song(self._model[previous_position])
+    def _validate_adjacent(self, direction):
+        if self.props.repeat_mode != RepeatMode.SONG:
+            index = self._adjacent(direction)
+            if index >= 0:
+                self._validate_song(self._model[index])
 
     def _on_discovered(self, discoverer, info, error):
         url = info.get_uri()
@@ -379,6 +298,7 @@ class Player(GObject.GObject):
         self._loading_source = False
         self._source_pending = False
         self._manual_queue = []
+        self.queue_edit = None
         # Identity/rank only: this must not keep removed song objects alive.
         self._source_order = {}
         self._saved_song = None
@@ -394,7 +314,8 @@ class Player(GObject.GObject):
         self._settings = application.props.settings
         for key in ('volume', 'muted'):
             self._settings.bind(key, self, key, Gio.SettingsBindFlags.DEFAULT)
-        self._settings.connect("changed::repeat", self._on_repeat_mode_changed)
+        self._repeat_handler = self._settings.connect(
+            "changed::repeat", self._on_repeat_mode_changed)
 
         self._repeat = RepeatMode(self._settings.get_enum("repeat"))
         self._playlist.props.repeat_mode = self._repeat.loop
@@ -525,6 +446,9 @@ class Player(GObject.GObject):
         self._gst_player.props.state = Playback.PLAYING
 
     def close(self):
+        if self._repeat_handler:
+            self._settings.disconnect(self._repeat_handler)
+            self._repeat_handler = None
         self.stop()
         self._playlist._discoverer.stop()
 
@@ -585,24 +509,41 @@ class Player(GObject.GObject):
             self.stop()
         self._queue_changed()
 
-    def _queue_changed(self):
-        if not self._loading_source and not self._source_pending:
+    def _queue_changed(self, edit=None):
+        if edit is None and not self._loading_source and not self._source_pending:
             self._manual_queue = self.manual_queue_songs()
         self.notify('has-next')
         self.notify('has-previous')
-        self.emit('queue-changed')
+        # Incremental view updates are valid only during this notification.
+        self.queue_edit = edit
+        try:
+            self.emit('queue-changed')
+        finally:
+            self.queue_edit = None
 
     def queue_songs(self):
         return list(self._playlist_model)
 
     def manual_queue_songs(self):
         """Pending user choices, identified by occurrence rather than track."""
+        if not self._manual_queue:
+            return []
         if self._loading_source or self._source_pending:
             return list(self._manual_queue)
         first = self.props.position + 1 if self.props.queue_song else 0
+        # Edits detach from the source. Pending choices stay contiguous until
+        # playback moves across the boundary or jumps back into history.
+        if self._playlist_model.get_item(first) is self._manual_queue[0]:
+            return list(self._manual_queue)
+        # During ordinary forward playback the new current song is one
+        # of the pending choices. Do not scan the automatic tail to drop it.
+        if first:
+            current = self._playlist_model[first - 1]
+            for i, song in enumerate(self._manual_queue):
+                if song is current:
+                    return self._manual_queue[i + 1:]
         manual = {id(song) for song in self._manual_queue}
-        return [song for song in self.queue_songs()[first:]
-                if id(song) in manual]
+        return [song for song in self._playlist_model[first:] if id(song) in manual]
 
     def _on_source_loading(self, core):
         self._manual_queue = self.manual_queue_songs()
@@ -614,32 +555,43 @@ class Player(GObject.GObject):
 
     def _on_source_loaded(self, core, playlist_type):
         self._loading_source = False
-        # Keep pending choices visible until play() knows the selected track.
-        # Queue edits detach the live source, so it cannot overwrite this tail.
+        # Before play() selects a track, Up Next already shows manual choices
+        # first. Keep the same order in the model for edits during that window.
         if self._manual_queue:
             manual = {id(song) for song in self._manual_queue}
             source = [song for song in self.queue_songs()
                       if id(song) not in manual]
-            self._replace_queue(source + self._manual_queue)
+            self._replace_queue(self._manual_queue + source)
         else:
             self._queue_changed()
 
     def _start_source(self, requested):
+        if not self._manual_queue and not self.props.repeat_mode.shuffled:
+            selected = self._playlist.set_song(requested)
+            self._source_pending = selected is None
+            return selected
+
         manual = {id(song) for song in self._manual_queue}
         source = [song for song in self.queue_songs()
                   if id(song) not in manual]
         if not source and not self._manual_queue:
             return None
+        # An album or playlist can supply a different copy of the same song.
+        # Match within the source before considering a queued duplicate.
+        position = None
+        if requested is not None and id(requested) not in manual:
+            position = next((i for i, song in enumerate(source)
+                             if song is requested), None)
+            if position is None:
+                position = next((i for i, song in enumerate(source)
+                                 if song == requested), None)
+            if position is None:
+                return None
+            requested = source[position]
         if self.props.repeat_mode.shuffled:
             # A library Play starts a fresh, complete pass. Queue activation,
             # pause/resume and Next never enter this path.
             self._source_order = {id(song): i for i, song in enumerate(source)}
-            position = next((i for i, song in enumerate(source)
-                             if song is requested), None)
-            if (position is None and requested is not None
-                    and id(requested) not in manual):
-                position = next((i for i, song in enumerate(source)
-                                 if song == requested), None)
             if position is not None:
                 selected = source.pop(position)
                 remaining = self._fresh_order(source)
@@ -648,11 +600,9 @@ class Player(GObject.GObject):
                 remaining = self._fresh_order(source)
                 selected = remaining.pop(0)
                 songs = [selected] + self._manual_queue + remaining
-            elif requested is None or id(requested) in manual:
-                songs = self._manual_queue + self._fresh_order(source)
-                selected = requested or (songs[0] if songs else None)
             else:
-                return None
+                songs = self._manual_queue + self._fresh_order(source)
+                selected = requested or songs[0]
             self._replace_queue(songs)
             selected = self._playlist.set_song(selected)
             # Do not consume pending manual choices using the old queue's
@@ -660,23 +610,19 @@ class Player(GObject.GObject):
             self._source_pending = False
             self._queue_changed()
             return selected
-        if requested is None and source:
-            requested = source[0]
-        if requested is None and self._manual_queue:
-            requested = self._manual_queue[0]
+        if requested is None:
+            requested = source[0] if source else self._manual_queue[0]
+            position = 0 if source else None
         selected = self._playlist.set_song(requested)
         if selected is None:
             return None
         self._source_pending = False
-        if self._manual_queue:
-            if id(selected) in manual:
-                songs = self._manual_queue + source
-            else:
-                position = next(i for i, song in enumerate(source)
-                                if song is selected) + 1
-                songs = (source[:position] + self._manual_queue
-                         + source[position:])
-            self._replace_queue(songs)
+        if position is not None:
+            first = position + 1
+            self._replace_queue(
+                source[:first] + self._manual_queue + source[first:])
+        else:
+            self._queue_changed()
         return selected
 
     def _fresh_order(self, songs):
@@ -710,33 +656,41 @@ class Player(GObject.GObject):
         # Going back into playback history can put a consumed manual track
         # before still-pending choices. Keep the visible and audible order
         # aligned without turning consumed entries back into manual ones.
-        songs = self.queue_songs()
-        first = self.props.position + 1 if self.props.queue_song else 0
-        manual = self.manual_queue_songs()
-        if not manual:
+        if not self._manual_queue:
             return
-        ids = {id(song) for song in manual}
-        ordered = songs[:first] + manual + [
+        first = self.props.position + 1 if self.props.queue_song else 0
+        if self._playlist_model.get_item(first) is self._manual_queue[0]:
+            return
+        self._manual_queue = self.manual_queue_songs()
+        if not self._manual_queue:
+            return
+        if self._playlist_model.get_item(first) is self._manual_queue[0]:
+            return
+        songs = self.queue_songs()
+        ids = {id(song) for song in self._manual_queue}
+        ordered = songs[:first] + self._manual_queue + [
             song for song in songs[first:] if id(song) not in ids]
-        if any(old is not new for old, new in zip(songs, ordered)):
-            self._replace_queue(ordered)
+        self._replace_queue(ordered)
 
     def _replace_queue(self, songs):
         """Commit the visible order without modifying the library source."""
         current = self.props.queue_song
-        self._app.props.coremodel.detach_playback_queue()
-        self._editing_queue = True
-        try:
-            if hasattr(self._playlist_model, "set_sorter"):
-                self._playlist_model.set_sorter(None)
-            queue = self._app.props.coremodel.props.playlist
-            queue.splice(0, queue.get_n_items(), songs)
+        if self._source_order:
             ids = {id(song) for song in songs}
             self._source_order = {key: rank for key, rank in
                                   self._source_order.items() if key in ids}
-            if current is not None:
+        self._splice_queue(0, len(self._playlist_model), songs, current)
+
+    def _splice_queue(self, start, removed, added, anchor=None, edit=None):
+        """Apply one model change. Tail edits never move the playing row."""
+        self._app.props.coremodel.detach_playback_queue()
+        self._editing_queue = True
+        try:
+            queue = self._app.props.coremodel.props.playlist
+            queue.splice(start, removed, added)
+            if anchor is not None:
                 self._playlist._position = next(
-                    (i for i, song in enumerate(songs) if song is current), 0)
+                    (i for i, song in enumerate(added) if song is anchor), 0)
                 self._playlist._update_model_recent()
         finally:
             self._editing_queue = False
@@ -744,7 +698,7 @@ class Player(GObject.GObject):
             # A preloaded song must follow edits made at the end of a track.
             self._gst_player.cancel_transition()
             self._on_transition_cancelled(self._gst_player)
-        self._queue_changed()
+        self._queue_changed(edit)
 
     def play_selection(self, songs, index):
         """Play a detached snapshot, preserving the pending manual queue."""
@@ -770,66 +724,66 @@ class Player(GObject.GObject):
         return queued
 
     def enqueue(self, song, play_next=False):
-        songs = self.queue_songs()
-        queued = self._manual_copy(song)
-        first = self.props.position + 1 if self.props.queue_song else 0
-        self._manual_queue = self.manual_queue_songs()
-        position = first if play_next else first + len(self._manual_queue)
-        self._manual_queue.insert(0 if play_next else len(self._manual_queue),
-                                  queued)
-        songs.insert(position, queued)
-        self._replace_queue(songs)
-        return queued
+        action = Action.PLAY_NEXT if play_next else Action.APPEND
+        return self._edit_queue(action, song=song)
 
     def move_queue_song(self, source, target, manual=None):
-        songs = self.queue_songs()
-        first = self.props.position + 1 if self.props.queue_song else 0
-        if not (first <= source < len(songs)
-                and first <= target <= len(songs)):
-            return
-        self._manual_queue = self.manual_queue_songs()
-        manual_ids = {id(song) for song in self._manual_queue}
-        if manual is None:
-            manual = target < len(songs) and id(songs[target]) in manual_ids
-        song = songs.pop(source)
-        was_manual = id(song) in manual_ids
-        manual_ids.discard(id(song))
-        boundary = first + len(manual_ids)
-        if manual:
-            target = min(target, boundary)
-            if not was_manual:
-                song = self._manual_copy(song)
-            manual_ids.add(id(song))
-        else:
-            target = max(target, boundary)
-        songs.insert(target, song)
-        self._manual_queue = [item for item in songs
-                              if id(item) in manual_ids]
-        self._replace_queue(songs)
+        self._edit_queue(Action.MOVE, source, target, manual)
 
     def remove_queue_song(self, position):
-        songs = self.queue_songs()
-        first = self.props.position + 1 if self.props.queue_song else 0
-        if first <= position < len(songs):
-            removed = songs.pop(position)
-            self._manual_queue = [song for song in self._manual_queue
-                                  if song is not removed]
-            self._replace_queue(songs)
+        self._edit_queue(Action.REMOVE, position)
 
     def clear_queue(self):
+        self._edit_queue(Action.CLEAR)
+
+    def _edit_queue(self, action, source=0, target=0, manual=None, song=None):
+        """Apply the shared edit plan to occurrences, never to library tracks."""
+        queue = self._playlist_model
         first = self.props.position + 1 if self.props.queue_song else 0
-        self._manual_queue.clear()
-        self._replace_queue(self.queue_songs()[:first])
+        pending = self.manual_queue_songs()
+        count = len(pending)
+        size = len(queue)
+        edit = plan(action, size, first, count, source, target, manual)
+        if edit is None:
+            return
+
+        added = []
+        if action in (Action.APPEND, Action.PLAY_NEXT):
+            song = self._manual_copy(song)
+            added = [song]
+        elif action == Action.MOVE:
+            added = queue[edit.start:edit.start + edit.removed]
+            moving = added.pop(source - edit.start)
+            if edit.promote:
+                self._source_order.pop(id(moving), None)
+                moving = self._manual_copy(moving)
+            added.insert(edit.destination - edit.start, moving)
+        elif action == Action.REMOVE:
+            self._source_order.pop(id(queue[source]), None)
+        elif action == Action.CLEAR and self._source_order:
+            self._source_order = {id(item): self._source_order[id(item)]
+                                  for item in queue[:first]
+                                  if id(item) in self._source_order}
+
+        # Update the manual part before emitting items-changed. Only the
+        # intersection with the edited range can have changed membership.
+        offset = edit.start - first
+        if offset < max(count, edit.manual_count):
+            manual_added = max(0, edit.manual_count - offset)
+            pending[offset:offset + edit.removed] = added[:manual_added]
+        self._manual_queue = pending
+        change = (size - first, count, offset, edit.removed, added, edit.manual_count)
+        self._splice_queue(edit.start, edit.removed, added, edit=change)
+        return song
 
     def play_queue_position(self, position):
-        songs = self.queue_songs()
-        if not 0 <= position < len(songs):
+        if not 0 <= position < len(self._playlist_model):
             return
         self.stop()
-        for song in songs:
-            if song.props.state == CoreSong.State.PLAYING:
-                song.props.state = CoreSong.State.PLAYED
-        song = songs[position]
+        current = self.props.queue_song
+        if current is not None:
+            current.props.state = CoreSong.State.PLAYED
+        song = self._playlist_model[position]
         self._playlist._position = position
         song.props.state = CoreSong.State.PLAYING
         self._playlist._update_model_recent()
@@ -849,8 +803,10 @@ class Player(GObject.GObject):
         if self.props.audiobook is not None:
             return
         if self.props.has_next and not self._gapless_set:
-            self._log.debug("Song is about to finish, loading the next one.")
             next_coresong = self._playlist.get_next()
+            if next_coresong is None:
+                return
+            self._log.debug("Song is about to finish, loading the next one.")
             self._pending_song = next_coresong
             new_url = next_coresong.props.url
             self._gapless_set = True
@@ -885,7 +841,7 @@ class Player(GObject.GObject):
         if current_song is None:
             return
         current_song.props.validation = CoreSong.Validation.FAILED
-        if (self.has_next
+        if (self.props.has_next
                 and self.props.repeat_mode.loop != RepeatMode.SONG):
             self.next()
 
@@ -1008,9 +964,7 @@ class Player(GObject.GObject):
         self._gst_player.cancel_transition()
         self._on_transition_cancelled(self._gst_player)
 
-        if (position < 5
-                and self._playlist.has_previous()):
-            self._playlist.previous()
+        if position < 5 and self._playlist.previous():
             self._gapless_set = False
             self.play(self._playlist.props.current_song)
         else:

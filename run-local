@@ -20,17 +20,18 @@ with (BUILD / 'build.lock').open('a') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     # Compile only on explicit builds. Never invoke a C compiler at playback
     # time. Replace atomically so an existing player can finish with its copy.
-    source = ROOT / 'native/freshness.c'
-    if source.is_file() and ('--build-only' in sys.argv or '--install' in sys.argv):
+    sources = [ROOT / 'native' / name for name in ('freshness.c', 'queue.c')]
+    if ('--build-only' in sys.argv or '--install' in sys.argv) and all(
+            source.is_file() for source in sources):
         try:
             with tempfile.TemporaryDirectory(dir=BUILD) as directory:
-                output = Path(directory) / 'freshness.so'
+                output = Path(directory) / 'music-core.so'
                 subprocess.run([
                     'cc', '-std=c11', '-O2', '-fPIC', '-shared', '-Wall',
-                    '-Wextra', str(source), '-o', str(output), '-lm'], check=True)
-                output.replace(BUILD / 'freshness.so')
+                    '-Wextra', *sources, '-o', str(output), '-lm'], check=True)
+                output.replace(BUILD / output.name)
         except (OSError, subprocess.CalledProcessError) as error:
-            print(f'Optional C shuffle build skipped ({error}). '
+            print(f'Optional C build skipped ({error}). '
                   'Music can use Python instead.', file=sys.stderr)
 
     schema = (ROOT / 'data/org.gnome.Music.gschema.xml').read_text()

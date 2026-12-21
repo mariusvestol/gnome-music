@@ -183,9 +183,19 @@ def scenario(desktop_first):
         old = call('queue')
         assert old['manual'] == 2
         assert [t['id'] for t in old['tracks'][:2]] == [ids[5], ids[4]]
+        first = old['first']
+        call('move', revision=old['revision'], index=first, target=first+1)
+        moved = call('queue')
+        assert [t['id'] for t in moved['tracks'][:2]] == [ids[4], ids[5]]
+        call('promote', revision=moved['revision'], index=first+2)
+        promoted = call('queue')
+        assert promoted['manual'] == 3
+        assert promoted['tracks'][0]['id'] == ids[2]
+        call('remove', revision=promoted['revision'], index=first)
         call('play', ids=ids[:4], index=0)
         eventually(lambda: call()['elapsed'] > .1)
         assert call('queue')['manual'] == 2
+        assert [t['id'] for t in call('queue')['tracks'][:2]] == [ids[4], ids[5]]
         try:
             call('remove', revision=old['revision'], index=old['first'])
         except GLib.Error as error:
