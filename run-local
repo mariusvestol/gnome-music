@@ -4,6 +4,7 @@ import faulthandler
 import fcntl
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -33,6 +34,25 @@ with (BUILD / 'build.lock').open('a') as lock:
         except (OSError, subprocess.CalledProcessError) as error:
             print(f'Optional C build skipped ({error}). '
                   'Music can use Python instead.', file=sys.stderr)
+
+        # Keep the dependency-free queue/shuffle library available even if
+        # only the GStreamer runtime is installed. Preserve a current build.
+        audio = ROOT / 'native/audio.c'
+        if audio.is_file() and shutil.which('pkg-config'):
+            try:
+                flags = subprocess.check_output([
+                    'pkg-config', '--cflags', '--libs', 'gstreamer-1.0',
+                    'gio-2.0'], text=True)
+                with tempfile.TemporaryDirectory(dir=BUILD) as directory:
+                    output = Path(directory) / 'music-audio.so'
+                    subprocess.run([
+                        'cc', '-std=c11', '-O2', '-fPIC', '-shared', '-Wall',
+                        '-Wextra', '-Wl,-z,defs', audio, '-o', output,
+                        *shlex.split(flags), '-lm'], check=True)
+                    output.replace(BUILD / output.name)
+            except (OSError, subprocess.CalledProcessError) as error:
+                print(f'Optional GStreamer build skipped ({error}).',
+                      file=sys.stderr)
 
     schema = (ROOT / 'data/org.gnome.Music.gschema.xml').read_text()
     schema = schema.replace('path="/org/gnome/Music/"',

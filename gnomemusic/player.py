@@ -450,6 +450,7 @@ class Player(GObject.GObject):
             self._settings.disconnect(self._repeat_handler)
             self._repeat_handler = None
         self.stop()
+        self._gst_player.close()
         self._playlist._discoverer.stop()
 
     def set_volume(self, volume):
@@ -694,10 +695,7 @@ class Player(GObject.GObject):
                 self._playlist._update_model_recent()
         finally:
             self._editing_queue = False
-        if self._gapless_set:
-            # A preloaded song must follow edits made at the end of a track.
-            self._gst_player.cancel_transition()
-            self._on_transition_cancelled(self._gst_player)
+        self._gst_player.queue_changed()
         self._queue_changed(edit)
 
     def play_selection(self, songs, index):

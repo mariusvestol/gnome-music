@@ -4,9 +4,13 @@ from gi.repository import GLib, GObject
 
 from gnomemusic.gstplayer import GstPlayer, Playback
 
+# Matches the transition-due events in native/audio.c.
+_PRELOAD, _CROSSFADE, _FINISHED = range(3)
+
 
 class CrossfadePlayer(GObject.GObject):
     __gsignals__ = {
+        'transition-due': (GObject.SignalFlags.RUN_FIRST, None, (int, float)),
         'about-to-finish': (GObject.SignalFlags.RUN_FIRST, None, ()),
         'clock-tick': (GObject.SignalFlags.RUN_FIRST, None, (int,)),
         'eos': (GObject.SignalFlags.RUN_FIRST, None, ()),
@@ -22,6 +26,7 @@ class CrossfadePlayer(GObject.GObject):
         self._settings = application.props.settings
         self._decks = [GstPlayer(application), GstPlayer(application)]
         self._active = self._decks[0]
+        self._audio = self._active._audio
         self._pending = None
         self._outgoing = None
         self._requesting = False
@@ -35,6 +40,9 @@ class CrossfadePlayer(GObject.GObject):
         self._active_ended = False
         self._radio = False
         self._sequential = False
+        self.connect('transition-due', self._transition_due)
+        self._fade_handler = self._settings.connect(
+            'changed::crossfade-seconds', self._reschedule)
         for deck in self._decks:
             for signal in ('about-to-finish', 'clock-tick', 'eos', 'error',
                            'seek-finished', 'stream-start', 'radio-metadata'):
@@ -59,14 +67,16 @@ class CrossfadePlayer(GObject.GObject):
             self._active.set_fade_volume(1.0)
         self._active.props.state = (
             Playback.PAUSED if self._paused else Playback.PLAYING)
+        self._reschedule()
         self.notify('duration')
         self.notify('state')
         self.emit('stream-start')
 
     def _request_next(self, mode):
         if (self._radio or self._sequential or self._pending is not None
-                or self._requested):
+                or self._outgoing is not None or self._requested):
             return
+        self._unschedule()
         self._requested = True
         self._requesting = mode
         try:
@@ -82,7 +92,7 @@ class CrossfadePlayer(GObject.GObject):
                 self._promote_pending()
             elif signal in ('error', 'eos'):
                 ended = self._active_ended
-                self.cancel_transition()
+                self.cancel_transition(reschedule=False)
                 self._requested = True
                 self.emit('transition-cancelled')
                 if ended:
@@ -94,6 +104,7 @@ class CrossfadePlayer(GObject.GObject):
                 if deck is self._outgoing:
                     self._outgoing = None
                     self._active.set_fade_volume(1.0)
+                    self._reschedule()
             return
         if signal == 'eos':
             self._active_ended = True
@@ -108,21 +119,54 @@ class CrossfadePlayer(GObject.GObject):
             if signal == 'stream-start':
                 self._requested = False
                 self._active_ended = False
+            if signal in ('seek-finished', 'stream-start'):
+                self._reschedule()
             self.emit(signal, *values)
 
     def _notify_state(self, deck, pspec):
         if deck is not self._active:
             return
-        if (not self._radio and not self._sequential
-                and deck.props.state == Playback.PLAYING
-                and not self._timer):
-            self._last_tick = GLib.get_monotonic_time()
-            self._timer = GLib.timeout_add(40, self._update)
+        self._reschedule()
         self.notify('state')
 
     def _notify_duration(self, deck, pspec):
         if deck is self._active:
+            self._reschedule()
             self.notify('duration')
+
+    def _unschedule(self):
+        if self._timer:
+            GLib.source_remove(self._timer)
+            self._timer = 0
+
+    def _reschedule(self, *args):
+        self._unschedule()
+        if (self._radio or self._sequential or self._paused or self._requested
+                or self._pending is not None or self._active._seek
+                or self._active.props.state != Playback.PLAYING):
+            return
+        if self._audio:
+            outgoing = self._outgoing._player if self._outgoing else None
+            seconds = (self._fade_length if outgoing else
+                       self._settings.get_double('crossfade-seconds'))
+            self._timer = self._audio.watch(
+                self, self._active._player, outgoing,
+                self._active.props.duration, seconds)
+        else:
+            self._last_tick = GLib.get_monotonic_time()
+            self._timer = GLib.timeout_add(40, self._update)
+
+    def _transition_due(self, player, event, remaining):
+        # The native source removes itself when dispatch returns.
+        self._timer = 0
+        if event == _FINISHED:
+            old, self._outgoing = self._outgoing, None
+            if old:
+                old.props.state = Playback.STOPPED
+            self._reschedule()
+        elif remaining > 0:
+            self._fade_length = max(.04, remaining)
+            self._request_next('fade' if event == _CROSSFADE else 'gapless')
 
     def _update(self):
         now = GLib.get_monotonic_time()
@@ -158,7 +202,15 @@ class CrossfadePlayer(GObject.GObject):
                 self._request_next('gapless')
         return GLib.SOURCE_CONTINUE
 
-    def cancel_transition(self):
+    def queue_changed(self):
+        # A request at the end of an empty queue didn't create a second
+        # deck. Re-arm it too if the user queues a song at the last moment.
+        if self._requested:
+            self.cancel_transition()
+            self.emit('transition-cancelled')
+
+    def cancel_transition(self, *, reschedule=True):
+        self._unschedule()
         pending, outgoing = self._pending, self._outgoing
         self._pending = self._outgoing = None
         for deck in (pending, outgoing):
@@ -167,6 +219,8 @@ class CrossfadePlayer(GObject.GObject):
         self._active.set_fade_volume(1.0)
         self._requested = False
         self._pending_mode = None
+        if reschedule:
+            self._reschedule()
 
     def set_radio_mode(self, enabled):
         self.props.state = Playback.STOPPED
@@ -176,12 +230,9 @@ class CrossfadePlayer(GObject.GObject):
 
     def set_sequential_mode(self, enabled):
         """Single-file books have no crossfade/preload loop or second deck."""
-        self.cancel_transition()
+        self.cancel_transition(reschedule=False)
         self._sequential = enabled
         self._active.set_audiobook_mode(enabled)
-        if self._timer:
-            GLib.source_remove(self._timer)
-            self._timer = 0
 
     def seek_when_ready(self, seconds):
         self._active.seek_when_ready(seconds)
@@ -200,10 +251,9 @@ class CrossfadePlayer(GObject.GObject):
     @state.setter  # type: ignore
     def state(self, value):
         if value in (Playback.STOPPED, Playback.LOADING):
-            self.cancel_transition()
-            if self._timer:
-                GLib.source_remove(self._timer)
-                self._timer = 0
+            self.cancel_transition(reschedule=False)
+        elif value != Playback.PLAYING:
+            self._unschedule()
         self._paused = value == Playback.PAUSED
         self._active.props.state = value
         for deck in (self._outgoing, self._pending):
@@ -244,6 +294,13 @@ class CrossfadePlayer(GObject.GObject):
             self._requested = False
 
     def seek(self, seconds):
-        self.cancel_transition()
+        self.cancel_transition(reschedule=False)
         self.emit('transition-cancelled')
-        self._active.seek(seconds)
+        if not self._active.seek(seconds):
+            self._reschedule()
+
+    def close(self):
+        self._unschedule()
+        if self._fade_handler:
+            self._settings.disconnect(self._fade_handler)
+            self._fade_handler = None

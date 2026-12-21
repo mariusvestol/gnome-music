@@ -84,6 +84,7 @@ class LauncherTests(InstallSandbox):
     def test_optional_c_build_and_compiler_failure(self):
         (self.source / 'native').symlink_to(ROOT / 'native', target_is_directory=True)
         binary = self.source / '.local-build/music-core.so'
+        audio = binary.with_name('music-audio.so')
         original_path = self.env['PATH']
         bindir = self.root / 'bin'
         bindir.mkdir()
@@ -92,15 +93,24 @@ class LauncherTests(InstallSandbox):
         self.install()
         self.assertTrue(self.launcher.exists())
         self.assertFalse(binary.exists())
+        self.assertFalse(audio.exists())
         if shutil.which('cc'):
             self.env['PATH'] = original_path
             subprocess.run(['/usr/bin/python3', str(self.source / 'run-local'),
                             '--build-only'], env=self.env, check=True, timeout=30)
             self.assertTrue(binary.is_file())
             previous = binary.read_bytes()
+            have_audio_headers = shutil.which('pkg-config') and subprocess.run(
+                ['pkg-config', '--exists', 'gstreamer-1.0', 'gio-2.0'],
+                env=self.env, timeout=10).returncode == 0
+            self.assertEqual(audio.is_file(), bool(have_audio_headers))
+            if have_audio_headers:
+                previous_audio = audio.read_bytes()
             self.env['PATH'] = str(bindir) + os.pathsep + original_path
             self.install()
             self.assertEqual(binary.read_bytes(), previous)
+            if have_audio_headers:
+                self.assertEqual(audio.read_bytes(), previous_audio)
 
     def test_migration_backs_up_launcher_and_preserves_identity(self):
         self.launcher.parent.mkdir(parents=True)

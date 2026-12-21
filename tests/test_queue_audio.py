@@ -888,6 +888,19 @@ class QueueAudioTests(unittest.TestCase):
         self.assertEqual(self.player._gst_player._active._equalizer.get_property('band0'), 3.)
         self.assertEqual(self.player.props.state, Playback.PLAYING)
 
+    def test_equalizer_limits_and_pads_short_presets_on_both_decks(self):
+        settings = self.app.props.settings
+        settings.set_value('equalizer-bands', GLib.Variant('ad', [45., -45., 1.5]))
+        settings.set_boolean('equalizer-enabled', True)
+        for deck in self.player._gst_player._decks:
+            self.assertTrue(deck._limiter.props.enabled)
+            self.assertEqual([deck._equalizer.get_property(f'band{i}')
+                              for i in range(10)], [12., -24., 1.5] + [0.] * 7)
+        settings.set_boolean('equalizer-enabled', False)
+        for deck in self.player._gst_player._decks:
+            self.assertEqual(deck._equalizer.get_property('band0'), 0.)
+            self.assertEqual(deck._preamp.props.volume, 1.)
+
     def test_replaygain_bypass_handles_new_gain_tags(self):
         deck = self.player._gst_player._active
         settings = self.app.props.settings
@@ -997,6 +1010,30 @@ class QueueAudioTests(unittest.TestCase):
         settings.set_value('equalizer-bands', GLib.Variant('ad', [0., 0., 0., -9., 0., 0., 0., 0., 0., 0.]))
         self.assertTrue(spin(3, lambda: levels[-1] < baseline * .75))
 
+    def test_transition_sleeps_then_rearms_after_pause_and_seek(self):
+        self.app.props.settings.set_double('crossfade-seconds', .65)
+        self.start()
+        audio = self.player._gst_player
+        self.assertTrue(spin(.5, lambda: audio._timer))
+        if audio._audio:
+            def sleeping():
+                source = GLib.MainContext.default().find_source_by_id(audio._timer)
+                return (source and source.get_name() == 'Music playback transition'
+                        and source.get_ready_time() > GLib.get_monotonic_time() + 500000)
+            self.assertTrue(spin(.5, sleeping))
+        self.player.pause()
+        self.assertTrue(spin(1, lambda: self.player.props.state == Playback.PAUSED))
+        self.assertEqual(audio._timer, 0)
+        self.player.play()
+        self.assertTrue(spin(1, lambda: audio._timer))
+        self.player.set_position(2.1)
+        self.assertTrue(spin(1.5, lambda: audio._outgoing is not None))
+        self.assertTrue(spin(1.5, lambda: audio._outgoing is None))
+        self.assertEqual(self.player.props.position, 1)
+        self.assertAlmostEqual(audio._active._player.props.volume, 1.)
+        self.player.stop()
+        self.assertEqual(audio._timer, 0)
+
     def test_crossfade_overlaps_pause_and_seek(self):
         self.app.props.settings.set_double('crossfade-seconds', 1.2)
         self.start()
@@ -1042,6 +1079,16 @@ class QueueAudioTests(unittest.TestCase):
         self.player.clear_queue()
         self.assertTrue(spin(4, lambda: self.player.props.state == Playback.STOPPED))
         self.assertEqual(seen, [])
+
+    def test_adding_to_empty_queue_rearms_preload(self):
+        self.start()
+        self.player.clear_queue()
+        audio = self.player._gst_player
+        self.assertTrue(spin(2, lambda: audio._requested))
+        self.assertIsNone(audio._pending)
+        queued = self.player.enqueue(self.songs[2])
+        self.assertTrue(spin(1, lambda: self.player._pending_song is queued))
+        self.assertTrue(spin(3, lambda: self.player.props.current_song is queued))
 
     def test_play_next_replaces_preloaded_successor(self):
         self.start()

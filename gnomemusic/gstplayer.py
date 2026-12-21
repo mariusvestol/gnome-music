@@ -32,6 +32,7 @@ gi.require_version('Gst', '1.0')
 gi.require_version('GstPbutils', '1.0')
 from gi.repository import GLib, GObject, Gst, GstPbutils
 
+from gnomemusic import nativeaudio
 from gnomemusic.radiometadata import attach as attach_radio_metadata
 
 if typing.TYPE_CHECKING:
@@ -93,6 +94,7 @@ class GstPlayer(GObject.GObject):
 
         self._missing_plugin_messages: List[Gst.Message] = []
         self._settings = application.props.settings
+        self._audio = nativeaudio.library()
         self._fade_volume = 1.0
 
         # playbin3 in GStreamer 1.24 can abort in reconfigure_output after
@@ -186,6 +188,10 @@ class GstPlayer(GObject.GObject):
     def _update_equalizer(self, *args):
         if self._equalizer is None:
             return
+        if self._audio:
+            self._audio.eq(self._settings, self._equalizer, self._preamp,
+                           self._limiter)
+            return
         enabled = self._settings.get_boolean('equalizer-enabled')
         self._limiter.props.enabled = enabled or self._replaygain_enabled
         bands = self._settings.get_value('equalizer-bands').unpack()
@@ -199,13 +205,20 @@ class GstPlayer(GObject.GObject):
 
     def set_fade_volume(self, volume):
         """The fade envelope multiplies, rather than replaces, app volume."""
+        if self._audio:
+            self._audio.fade(self._player, volume)
+            return
         self._fade_volume = volume
         self._update_volume()
 
     def _update_volume(self, *args):
-        self._player.props.volume = (
-            self._fade_volume * self._settings.get_double('volume'))
-        self._player.props.mute = self._settings.get_boolean('muted')
+        master = self._settings.get_double('volume')
+        muted = self._settings.get_boolean('muted')
+        if self._audio:
+            self._audio.volume(self._player, master, muted)
+            return
+        self._player.props.volume = self._fade_volume * master
+        self._player.props.mute = muted
 
     def set_radio_mode(self, enabled):
         """Configure the existing deck while stopped, without opening a URI."""
@@ -480,9 +493,9 @@ class GstPlayer(GObject.GObject):
         :return: position
         :rtype: float
         """
-        position = self._player.query_position(Gst.Format.TIME)[1] / Gst.SECOND
-
-        return position
+        if self._audio:
+            return self._audio.position(self._player)
+        return self._player.query_position(Gst.Format.TIME)[1] / Gst.SECOND
 
     @GObject.Property(
         type=float, flags=GObject.ParamFlags.READWRITE
@@ -519,6 +532,10 @@ class GstPlayer(GObject.GObject):
         # MP3's coarse Xing/Info table can put the *audio* minutes away in
         # a long book even while position queries report the requested time.
         # ACCURATE lets the native parser build/reuse its frame index.
+        if self._audio:
+            self._seek = bool(self._audio.seek(
+                self._player, seconds, self._rate, self._accurate_seek))
+            return self._seek
         flags = (Gst.SeekFlags.ACCURATE if self._accurate_seek
                  else Gst.SeekFlags.KEY_UNIT)
         self._seek = self._player.seek(

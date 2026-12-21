@@ -202,7 +202,7 @@ The application uses its own ID and settings path, `/org/gnome/Music/Mod/`.
 It shares the music library and saved playlists with GNOME Music. The queue
 is temporary and lasts for the current app session; sound settings persist.
 
-## Native queue, shuffle and listening history
+## Native playback, queue, shuffle and listening history
 
 The desktop and terminal share a small C library for queue edits, navigation,
 freshness scoring and shuffle. The library calculates which rows to change
@@ -216,11 +216,21 @@ between the C and Python implementations.
 
 With a C11 compiler (`cc`) and standard C headers available, `./install.sh`,
 `./install-terminal.sh` and `./run-local --build-only` build
-`.local-build/music-core.so`. Regular launches never compile C. The player
-loads the library on first use. If the library is missing, incompatible or
-older than the source, Music uses its Python implementation. After updating,
-rebuild and close all Music windows and terminal clients once to load the new
-code. This ends the current session and discards its temporary queue.
+`.local-build/music-core.so`. With `pkg-config`, `libgstreamer1.0-dev` and
+`libglib2.0-dev` installed on Ubuntu, the same commands also build
+`.local-build/music-audio.so`. Regular launches never compile C.
+
+The audio module controls seeking, playback rate, EQ, volume and crossfade
+on the existing GStreamer players. Python still manages the session, chooses
+tracks and handles playback events. A GLib timer sleeps between position
+checks and adjusts gain every 40 ms only while songs overlap. Pausing,
+stopping, playing radio or listening to a book removes the transition timer.
+Neither library starts a background service.
+
+Each library loads independently. If one is missing, incompatible or older
+than its source, Music uses Python for those operations. After updating,
+rebuild and close all Music windows and terminal clients once to load the
+new code. This ends the current session and discards its temporary queue.
 
 Set `MUSIC_DISABLE_NATIVE=1` when launching the first client to force Python
 for that session. Compare the two paths locally with synthetic song metadata.
