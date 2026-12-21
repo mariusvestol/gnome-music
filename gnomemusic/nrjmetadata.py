@@ -79,7 +79,8 @@ no extra label. Unknown types and mismatches fall back to the station name.
 
 
 class NrjMetadata:
-    def __init__(self, publish):
+    def __init__(self, publish, want_art=lambda: True):
+        self._want_art = want_art
         self._publish = publish
         self._session = None
         self._request = None
@@ -167,7 +168,8 @@ class NrjMetadata:
                 self._publish(metadata)
                 # Text is ready before this optional request starts. Both
                 # requests reuse one session, including its HTTPS connection.
-                if cover and not self._closed and self._current is metadata:
+                if (cover and not self._closed and self._current is metadata
+                        and self._want_art()):
                     from gnomemusic import radioart
                     url = radioart.cover_url(cover)
                     if radioart.ENABLED and url:

@@ -5,6 +5,16 @@ import random
 import time
 
 
+def remember_start(settings, url):
+    """Keep one start time per URL in the same bounded local history."""
+    from gi.repository import GLib
+    history = dict(settings.get_value('recently-played').unpack())
+    history[url] = int(time.time())
+    recent = sorted(history.items(), key=lambda item: item[1], reverse=True)[:100]
+    settings.set_value('recently-played', GLib.Variant('a(sx)', recent))
+    return dict(recent)
+
+
 LISTEN_HALF_LIFE = 3 * 86400
 START_HALF_LIFE = 6 * 3600
 START_WEIGHT = 0.15

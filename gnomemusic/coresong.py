@@ -31,7 +31,6 @@ import gi
 gi.require_version('Grl', '0.3')
 from gi.repository import Grl, GLib, GObject
 
-from gnomemusic.songart import SongArt
 if typing.TYPE_CHECKING:
     from gnomemusic.application import Application
     from gnomemusic.coregrilo import CoreGrilo
@@ -58,6 +57,11 @@ class CoreSong(GObject.GObject):
     track_number = GObject.Property(type=int)
     url = GObject.Property(type=str)
     validation = GObject.Property()  # FIXME: How to set an IntEnum type?
+
+    class State(IntEnum):
+        PLAYED = 0
+        PLAYING = 1
+        UNPLAYED = 2
 
     class Validation(IntEnum):
         """Enum for song validation"""
@@ -145,6 +149,7 @@ class CoreSong(GObject.GObject):
         """
         if self._thumbnail is None:
             self._thumbnail = "generic"
+            from gnomemusic.songart import SongArt
             SongArt(self._application, self)
 
         return self._thumbnail

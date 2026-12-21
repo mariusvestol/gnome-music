@@ -28,7 +28,7 @@ from gettext import gettext as _
 
 import gi
 gi.require_versions({"Grl": "0.3", "Tracker": "3.0"})
-from gi.repository import Gio, Grl, Gtk, GLib, GObject, Tracker
+from gi.repository import Gio, Grl, GLib, GObject, Tracker
 
 from gnomemusic.coresong import CoreSong
 import gnomemusic.utils as utils
@@ -59,8 +59,6 @@ class GrlTrackerPlaylists(GObject.GObject):
         self._log = application.props.log
         self._source = source
         self._model = self._coremodel.props.playlists
-        self._model_filter = self._coremodel.props.playlists_filter
-        self._user_model_filter = self._coremodel.props.user_playlists_filter
         self._pls_todelete = []
         self._songs_hash = songs_hash
         self._tracker = tracker_wrapper.props.local_db
@@ -68,15 +66,23 @@ class GrlTrackerPlaylists(GObject.GObject):
         self._notificationmanager = application.props.notificationmanager
         self._window = application.props.window
 
-        user_playlists_filter = Gtk.CustomFilter()
-        user_playlists_filter.set_filter_func(self._user_playlists_filter)
-        self._user_model_filter.set_filter(user_playlists_filter)
+        if self._coremodel.props.user_playlists_filter is not None:
+            self.attach_filters(self._coremodel)
 
         self._fast_options = Grl.OperationOptions()
         self._fast_options.set_resolution_flags(
             Grl.ResolutionFlags.FAST_ONLY | Grl.ResolutionFlags.IDLE_RELAY)
 
         self._initial_playlists_fill()
+
+    def attach_filters(self, coremodel):
+        from gi.repository import Gtk
+        self._coremodel = coremodel
+        self._model_filter = coremodel.props.playlists_filter
+        self._user_model_filter = coremodel.props.user_playlists_filter
+        user_playlists_filter = Gtk.CustomFilter()
+        user_playlists_filter.set_filter_func(self._user_playlists_filter)
+        self._user_model_filter.set_filter(user_playlists_filter)
 
     def _initial_playlists_fill(self):
         args = {
@@ -148,6 +154,7 @@ class GrlTrackerPlaylists(GObject.GObject):
 
         :param Playlist playlist: playlist
         """
+        from gi.repository import Gtk
         self._pls_todelete.append(playlist)
         playlists_filter = Gtk.CustomFilter()
         playlists_filter.set_filter_func(self._playlists_filter)
@@ -159,6 +166,7 @@ class GrlTrackerPlaylists(GObject.GObject):
         :param Playlist playlist: playlist
         :param bool deleted: indicates if the playlist has been deleted
         """
+        from gi.repository import Gtk
         playlists_filter = Gtk.CustomFilter()
         playlists_filter.set_filter_func(self._playlists_filter)
         user_playlists_filter = Gtk.CustomFilter()

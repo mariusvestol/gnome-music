@@ -33,7 +33,6 @@ from gnomemusic.coreartist import CoreArtist
 from gnomemusic.coresong import CoreSong
 from gnomemusic.grilowrappers.grltrackerplaylists import Playlist
 from gnomemusic.player import PlayerPlaylist
-from gnomemusic.widgets.songwidget import SongWidget
 if typing.TYPE_CHECKING:
     from gnomemusic.application import Application
     from gnomemusic.search import Search
@@ -76,7 +75,7 @@ class CoreModel(GObject.GObject):
 
     _recent_size = 21
 
-    def __init__(self, application: Application) -> None:
+    def __init__(self, application: Application, shared=None) -> None:
         """Initiate the CoreModel object
 
         :param Application application: The Application instance to use
@@ -120,7 +119,8 @@ class CoreModel(GObject.GObject):
         self._artists_model_sort: Gtk.SortListModel = Gtk.SortListModel.new(
             self._artists_model, artists_sorter)
 
-        self._playlist_model: Gio.ListStore = Gio.ListStore.new(CoreSong)
+        self._playlist_model = (shared.playlist if shared is not None
+                                else Gio.ListStore.new(CoreSong))
         self._playlist_model_sort: Gtk.SortListModel = Gtk.SortListModel.new(
             self._playlist_model)
         self._playlist_model_recent: Gtk.SliceListModel = (
@@ -151,7 +151,8 @@ class CoreModel(GObject.GObject):
         self._artists_search_filter: Gtk.FilterListModel = (
             Gtk.FilterListModel.new(Gtk.AnyFilter()))
 
-        self._playlists_model: Gio.ListStore = Gio.ListStore.new(Playlist)
+        self._playlists_model = (shared.playlists if shared is not None
+                                 else Gio.ListStore.new(Playlist))
         self._playlists_model_filter: Gtk.FilterListModel = (
             Gtk.FilterListModel.new(self._playlists_model))
         self._playlists_model_sort: Gtk.SortListModel = Gtk.SortListModel.new(
@@ -243,8 +244,8 @@ class CoreModel(GObject.GObject):
         self.emit("playlist-loading")
         if model is self._previous_playlist_model:
             for song in self._playlist_model:
-                if song.props.state == SongWidget.State.PLAYING:
-                    song.props.state = SongWidget.State.PLAYED
+                if song.props.state == CoreSong.State.PLAYING:
+                    song.props.state = CoreSong.State.PLAYED
 
             self.emit("playlist-loaded", playlist_type)
             return
@@ -270,10 +271,10 @@ class CoreModel(GObject.GObject):
 
             self._playlist_model.splice(position, removed, songs_list)
 
-        played_states = [SongWidget.State.PLAYING, SongWidget.State.PLAYED]
+        played_states = [CoreSong.State.PLAYING, CoreSong.State.PLAYED]
         for song in self._playlist_model:
             if song.props.state in played_states:
-                song.props.state = SongWidget.State.UNPLAYED
+                song.props.state = CoreSong.State.UNPLAYED
 
         if self._player_signal_id != 0:
             self._current_playlist_model.disconnect(self._player_signal_id)
@@ -317,8 +318,8 @@ class CoreModel(GObject.GObject):
             for song in self._songs_model:
                 songs_added.append(song)
 
-                if song.props.state == SongWidget.State.PLAYING:
-                    song.props.state = SongWidget.State.PLAYED
+                if song.props.state == CoreSong.State.PLAYING:
+                    song.props.state = CoreSong.State.PLAYED
 
         elif playlist_type in (PlayerPlaylist.Type.SEARCH_RESULT,
                                PlayerPlaylist.Type.SNAPSHOT):

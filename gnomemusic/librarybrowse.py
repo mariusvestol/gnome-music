@@ -7,41 +7,18 @@ from hashlib import blake2b
 from heapq import nsmallest
 import json
 from os import urandom
-import re
 import time
-import unicodedata
 
 from gi.repository import Gio, GLib, GObject
 
 from gnomemusic.corealbum import CoreAlbum
 from gnomemusic.coreartist import CoreArtist
 from gnomemusic.coresong import CoreSong
-from gnomemusic.freshness import START_WEIGHT, album_score, recency_penalty
+from gnomemusic.freshness import (
+    START_WEIGHT, album_score, recency_penalty, remember_start)
+from gnomemusic.genres import genre_labels, normalized, song_genres
 from gnomemusic.grilowrappers.grltrackerplaylists import Playlist
 from gnomemusic.signals import connect_weak, weak_callback
-
-
-def normalized(text):
-    return unicodedata.normalize('NFKC', ' '.join(text.split())).casefold()
-
-
-def genre_labels(values):
-    # Semicolons support multiple labels stored in a single Genre field.
-    # Slashes and commas can belong to names (e.g. R&B/Soul), so keep them.
-    result = {}
-    for value in values:
-        for part in re.split(r'[;\x1f]', value or ''):
-            name = ' '.join(part.split())
-            if name:
-                key = normalized(name)
-                if key in ('fransk', 'french', 'français'):
-                    key, name = 'fransk', 'French'
-                result.setdefault(key, name)
-    return result
-
-
-def song_genres(song):
-    return genre_labels(song.props.genres or ())
 
 
 def sync_store(store, items):
@@ -189,12 +166,7 @@ class LibraryBrowse(GObject.Object):
         song = self._player.props.current_song
         if song is None or not song.props.url:
             return
-        self._history[song.props.url] = int(time.time())
-        history = sorted(self._history.items(), key=lambda item: item[1],
-                         reverse=True)[:100]
-        self._history = dict(history)
-        self._settings.set_value(
-            'recently-played', GLib.Variant('a(sx)', history))
+        self._history = remember_start(self._settings, song.props.url)
         self._schedule()
 
     def refresh(self):

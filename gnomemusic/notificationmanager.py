@@ -39,6 +39,11 @@ class NotificationManager(GObject.Object):
        """
         super().__init__()
 
+        self._window = None
+        if application is not None:
+            self.attach_desktop(application)
+
+    def attach_desktop(self, application):
         self._application = application
         self._window = application.props.window
 

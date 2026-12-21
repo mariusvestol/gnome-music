@@ -35,7 +35,6 @@ from gnomemusic.coresong import CoreSong
 from gnomemusic.gstplayer import Playback
 from gnomemusic.crossfadeplayer import CrossfadePlayer
 from gnomemusic.freshness import fresh_shuffle, song_penalty
-from gnomemusic.widgets.songwidget import SongWidget
 
 
 class RepeatMode(Enum):
@@ -165,7 +164,7 @@ class PlayerPlaylist(GObject.GObject):
         else:
             next_position = self.props.position + 1
 
-        self._model[self.props.position].props.state = SongWidget.State.PLAYED
+        self._model[self.props.position].props.state = CoreSong.State.PLAYED
         self._position = next_position
 
         next_song = self._model[next_position]
@@ -173,7 +172,7 @@ class PlayerPlaylist(GObject.GObject):
             return self.next()
 
         self._update_model_recent()
-        next_song.props.state = SongWidget.State.PLAYING
+        next_song.props.state = CoreSong.State.PLAYING
         self._validate_next_song()
         return True
 
@@ -194,7 +193,7 @@ class PlayerPlaylist(GObject.GObject):
         else:
             previous_position = self.props.position - 1
 
-        self._model[self.props.position].props.state = SongWidget.State.PLAYED
+        self._model[self.props.position].props.state = CoreSong.State.PLAYED
         self._position = previous_position
 
         previous_song = self._model[previous_position]
@@ -202,7 +201,7 @@ class PlayerPlaylist(GObject.GObject):
             return self.previous()
 
         self._update_model_recent()
-        self._model[previous_position].props.state = SongWidget.State.PLAYING
+        self._model[previous_position].props.state = CoreSong.State.PLAYING
         self._validate_previous_song()
         return True
 
@@ -227,11 +226,11 @@ class PlayerPlaylist(GObject.GObject):
         if (n_items != 0
                 and n_items > self._position):
             current_song = self._model[self._position]
-            if current_song.props.state == SongWidget.State.PLAYING:
+            if current_song.props.state == CoreSong.State.PLAYING:
                 return current_song
 
         for idx, coresong in enumerate(self._model):
-            if coresong.props.state == SongWidget.State.PLAYING:
+            if coresong.props.state == CoreSong.State.PLAYING:
                 self._position = idx
                 self._update_model_recent()
                 return coresong
@@ -253,7 +252,7 @@ class PlayerPlaylist(GObject.GObject):
         if song is None:
             position = 0
             song = self._model.get_item(position)
-            song.props.state = SongWidget.State.PLAYING
+            song.props.state = CoreSong.State.PLAYING
             self._position = position
             self._validate_song(song)
             self._validate_next_song()
@@ -264,7 +263,7 @@ class PlayerPlaylist(GObject.GObject):
         exact = any(coresong is song for coresong in self._model)
         for idx, coresong in enumerate(self._model):
             if coresong is song or (not exact and coresong == song):
-                coresong.props.state = SongWidget.State.PLAYING
+                coresong.props.state = CoreSong.State.PLAYING
                 self._position = idx
                 self._validate_song(coresong)
                 self._validate_next_song()
@@ -274,6 +273,8 @@ class PlayerPlaylist(GObject.GObject):
         return None
 
     def _update_model_recent(self):
+        if self._model_recent is None:
+            return
         recent_size = self._coremodel.props.recent_playlist_size
         offset = max(0, self._position - recent_size)
         self._model_recent.set_offset(offset)
@@ -386,7 +387,7 @@ class Player(GObject.GObject):
         self._playlist = PlayerPlaylist(self._app)
 
         self._playlist_model = self._app.props.coremodel.props.playlist_sort
-        self._playlist_model.connect(
+        self._queue_handler = self._playlist_model.connect(
             "items-changed", self._on_playlist_model_items_changed)
 
         self._settings = application.props.settings
@@ -414,7 +415,25 @@ class Player(GObject.GObject):
         self._gst_player.bind_property(
             'state', self, 'state', GObject.BindingFlags.SYNC_CREATE)
         self.connect('notify::state', self._on_radio_state)
+        self._connect_source(application.props.coremodel)
+
+    def attach_desktop(self, application):
+        """Keep both decks, pending transitions and queue entries intact."""
         core = application.props.coremodel
+        assert core.props.playlist is self._app.props.coremodel.props.playlist
+        self._app = self._playlist._app = application
+        self._playlist._coremodel = core
+        self._playlist_model.disconnect(self._queue_handler)
+        self._playlist_model = self._playlist._model = core.props.playlist_sort
+        self._playlist._model_recent = core.props.recent_playlist
+        self._playlist._update_model_recent()
+        self._queue_handler = self._playlist_model.connect(
+            "items-changed", self._on_playlist_model_items_changed)
+        self._connect_source(core)
+        for deck in self._gst_player._decks:
+            deck._application = application
+
+    def _connect_source(self, core):
         if isinstance(core, GObject.Object):
             core.connect('playlist-loading', self._on_source_loading)
             core.connect('playlist-loaded', self._on_source_loaded)
@@ -706,7 +725,8 @@ class Player(GObject.GObject):
         self._app.props.coremodel.detach_playback_queue()
         self._editing_queue = True
         try:
-            self._playlist_model.set_sorter(None)
+            if hasattr(self._playlist_model, "set_sorter"):
+                self._playlist_model.set_sorter(None)
             queue = self._app.props.coremodel.props.playlist
             queue.splice(0, queue.get_n_items(), songs)
             ids = {id(song) for song in songs}
@@ -724,6 +744,16 @@ class Player(GObject.GObject):
             self._on_transition_cancelled(self._gst_player)
         self._queue_changed()
 
+    def play_selection(self, songs, index):
+        """Play a detached snapshot, preserving the pending manual queue."""
+        if not 0 <= index < len(songs):
+            raise ValueError("Select a song first")
+        core = self._app.props.coremodel
+        snapshot = Gio.ListStore.new(CoreSong)
+        snapshot.splice(0, 0, [self._manual_copy(song) for song in songs])
+        core.props.active_core_object = snapshot
+        self.play(snapshot[index])
+
     def _manual_copy(self, song):
         # Promoting an album row must detach its playback state too: the same
         # song can subsequently occur in a new album and in the manual queue.
@@ -732,7 +762,7 @@ class Player(GObject.GObject):
             'favorite', queued, 'favorite',
             GObject.BindingFlags.BIDIRECTIONAL
             | GObject.BindingFlags.SYNC_CREATE)
-        queued.props.state = SongWidget.State.UNPLAYED
+        queued.props.state = CoreSong.State.UNPLAYED
         if song.props.validation == CoreSong.Validation.SUCCEEDED:
             queued.props.validation = CoreSong.Validation.SUCCEEDED
         return queued
@@ -795,11 +825,11 @@ class Player(GObject.GObject):
             return
         self.stop()
         for song in songs:
-            if song.props.state == SongWidget.State.PLAYING:
-                song.props.state = SongWidget.State.PLAYED
+            if song.props.state == CoreSong.State.PLAYING:
+                song.props.state = CoreSong.State.PLAYED
         song = songs[position]
         self._playlist._position = position
-        song.props.state = SongWidget.State.PLAYING
+        song.props.state = CoreSong.State.PLAYING
         self._playlist._update_model_recent()
         self.play(song)
         self._queue_changed()
@@ -869,9 +899,9 @@ class Player(GObject.GObject):
                 if song is self._pending_song:
                     current = self.props.current_song
                     if current is not None:
-                        current.props.state = SongWidget.State.PLAYED
+                        current.props.state = CoreSong.State.PLAYED
                     self._playlist._position = index
-                    song.props.state = SongWidget.State.PLAYING
+                    song.props.state = CoreSong.State.PLAYING
                     self._playlist._update_model_recent()
                     break
 

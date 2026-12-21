@@ -22,7 +22,6 @@ gnomemusic/about.py
 gnomemusic/application.py
 gnomemusic/audiobookplayer.py
 gnomemusic/grilowrappers/grltrackerplaylists.py
-gnomemusic/gstplayer.py
 gnomemusic/inhibitsuspend.py
 gnomemusic/librarybrowse.py
 gnomemusic/mpris.py
@@ -50,6 +49,7 @@ gnomemusic/widgets/genrenavigationpage.py
 gnomemusic/widgets/headerbar.py
 gnomemusic/widgets/navigation.py
 gnomemusic/widgets/miniplayer.py
+gnomemusic/widgets/missingcodecs.py
 gnomemusic/widgets/playertoolbar.py
 gnomemusic/widgets/playlistcontrols.py
 gnomemusic/widgets/playlistdialog.py

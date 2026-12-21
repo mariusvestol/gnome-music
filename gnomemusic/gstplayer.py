@@ -27,11 +27,10 @@ from typing import List, Optional
 from enum import IntEnum
 import typing
 
-from gettext import gettext as _, ngettext
 import gi
 gi.require_version('Gst', '1.0')
 gi.require_version('GstPbutils', '1.0')
-from gi.repository import Gtk, Gio, GLib, GObject, Gst, GstPbutils
+from gi.repository import GLib, GObject, Gst, GstPbutils
 
 from gnomemusic.radiometadata import attach as attach_radio_metadata
 
@@ -448,7 +447,8 @@ class GstPlayer(GObject.GObject):
                     self._radio_metadata_reader = attach_radio_metadata(
                         self._bus,
                         lambda metadata: self.emit('radio-metadata', metadata),
-                        self._player.props.uri)
+                        self._player.props.uri,
+                        lambda: getattr(self._application, 'want_art', True))
                 self._radio_playing = True
                 self._state = Playback.LOADING
                 self.notify('state')
@@ -527,74 +527,10 @@ class GstPlayer(GObject.GObject):
             Gst.SeekType.NONE, -1)
         return self._seek
 
-    def _start_plugin_installation(
-            self, missing_plugin_messages, confirm_search):
-        install_ctx = GstPbutils.InstallPluginsContext.new()
-        application_id = self._application.props.application_id
-        install_ctx.set_desktop_id(application_id + '.desktop')
-        install_ctx.set_confirm_search(confirm_search)
-
-        startup_id = "_TIME{}".format(Gtk.get_current_event_time())
-        install_ctx.set_startup_notification_id(startup_id)
-
-        installer_details = []
-        get_details = GstPbutils.missing_plugin_message_get_installer_detail
-        for message in missing_plugin_messages:
-            installer_detail = get_details(message)
-            installer_details.append(installer_detail)
-
-        def on_install_done(res):
-            # We get the callback too soon, before the installation has
-            # actually finished. Do nothing for now.
-            pass
-
-        GstPbutils.install_plugins_async(
-            installer_details, install_ctx, on_install_done)
-
-    def _show_codec_confirmation_dialog(
-            self, install_helper_name, missing_plugin_messages):
-        active_window = self._application.props.active_window
-        dialog = MissingCodecsDialog(active_window, install_helper_name)
-
-        def on_dialog_response(dialog, response_type):
-            if response_type == Gtk.ResponseType.ACCEPT:
-                self._start_plugin_installation(missing_plugin_messages, False)
-
-            dialog.destroy()
-
-        descriptions = []
-        get_description = GstPbutils.missing_plugin_message_get_description
-        for message in missing_plugin_messages:
-            description = get_description(message)
-            descriptions.append(description)
-
-        dialog.set_codec_names(descriptions)
-        dialog.connect('response', on_dialog_response)
-        dialog.present()
-
     def _handle_missing_plugins(self):
-        if not self._missing_plugin_messages:
-            return
-
-        missing_plugin_messages = self._missing_plugin_messages
-        self._missing_plugin_messages = []
-
-        proxy = Gio.DBusProxy.new_sync(
-            Gio.bus_get_sync(Gio.BusType.SESSION, None),
-            Gio.DBusProxyFlags.NONE, None, 'org.freedesktop.PackageKit',
-            '/org/freedesktop/PackageKit',
-            'org.freedesktop.PackageKit.Modify2', None)
-        prop = Gio.DBusProxy.get_cached_property(proxy, 'DisplayName')
-        if prop:
-            display_name = prop.get_string()
-            if display_name:
-                self._show_codec_confirmation_dialog(
-                    display_name, missing_plugin_messages)
-                return
-
-        # If the above failed, fall back to immediately starting the
-        # codec installation.
-        self._start_plugin_installation(missing_plugin_messages, True)
+        messages, self._missing_plugin_messages = self._missing_plugin_messages, []
+        if messages:
+            self._application.report_missing_plugins(messages)
 
     def _is_missing_plugin_message(self, message):
         error, debug = message.parse_error()
@@ -603,35 +539,3 @@ class GstPlayer(GObject.GObject):
             return True
 
         return False
-
-
-class MissingCodecsDialog(Gtk.MessageDialog):
-
-    def __init__(self, parent_window, install_helper_name):
-        super().__init__(
-            transient_for=parent_window, modal=True, destroy_with_parent=True,
-            message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.CANCEL,
-            text=_("Unable to play the file"))
-
-        # TRANSLATORS: this is a button to launch a codec installer.
-        # {} will be replaced with the software installer's name, e.g.
-        # 'Software' in case of gnome-software.
-        self.find_button = self.add_button(
-            _("_Find in {}").format(install_helper_name),
-            Gtk.ResponseType.ACCEPT)
-        self.set_default_response(Gtk.ResponseType.ACCEPT)
-        Gtk.StyleContext.add_class(
-            self.find_button.get_style_context(), 'suggested-action')
-
-    def set_codec_names(self, codec_names):
-        n_codecs = len(codec_names)
-        if n_codecs == 2:
-            # TRANSLATORS: separator for two codecs
-            text = _(" and ").join(codec_names)
-        else:
-            # TRANSLATORS: separator for a list of codecs
-            text = _(", ").join(codec_names)
-        self.format_secondary_text(ngettext(
-            "{} is required to play the file, but is not installed.",
-            "{} are required to play the file, but are not installed.",
-            n_codecs).format(text))

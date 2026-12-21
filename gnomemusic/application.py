@@ -52,7 +52,7 @@ from gnomemusic.window import Window
 
 class Application(Adw.Application):
 
-    def __init__(self, application_id, version):
+    def __init__(self, application_id, version, engine=None, shared=None):
         super().__init__(
             application_id=application_id,
             flags=Gio.ApplicationFlags.FLAGS_NONE)
@@ -65,20 +65,28 @@ class Application(Adw.Application):
         self._window = None
         self._mini_player = None
 
-        self._log = MusicLogger()
+        self._engine = engine
+        self._mpris = shared.mpris if shared else None
+        self._log = shared.log if shared else MusicLogger()
         self._search = Search()
-
-        self._notificationmanager = NotificationManager(self)
-        self._coremodel = CoreModel(self)
-        # Order is important: CoreGrilo initializes the Grilo sources,
-        # which in turn uses CoreModel extensively.
-        self._coregrilo = CoreGrilo(self)
-
-        self._settings = Gio.Settings.new('org.gnome.Music')
-        self._player = Player(self)
-
+        if shared:
+            self._notificationmanager = shared.notificationmanager
+            self._notificationmanager.attach_desktop(self)
+            self._coremodel = CoreModel(self, shared.coremodel)
+            self._coregrilo = shared.coregrilo
+            self._settings = shared.settings
+            self._player = shared.player
+            self._player.disconnect(shared.history_handler)
+            self._player.attach_desktop(self)
+            self._coregrilo.attach_desktop(self)
+        else:
+            self._notificationmanager = NotificationManager(self)
+            self._coremodel = CoreModel(self)
+            self._coregrilo = CoreGrilo(self)
+            self._settings = Gio.Settings.new('org.gnome.Music')
+            self._player = Player(self)
+            PauseOnSuspend(self._player)
         InhibitSuspend(self)
-        PauseOnSuspend(self._player)
 
     @GObject.Property(
         type=CoreGrilo, default=None, flags=GObject.ParamFlags.READABLE)
@@ -158,6 +166,10 @@ class Application(Adw.Application):
         :rtype: NotificationManager
         """
         return self._notificationmanager
+
+    def report_missing_plugins(self, messages):
+        from gnomemusic.widgets.missingcodecs import CodecInstaller
+        CodecInstaller(self, messages).show()
 
     def _set_actions(self):
         action_entries = [
@@ -256,15 +268,29 @@ class Application(Adw.Application):
         self._appearance.close()
         Adw.Application.do_shutdown(self)
 
+    def _close_desktop(self, *args):
+        if self._engine and self._engine.has_clients:
+            if self._mini_active():
+                self._mini_player.dismiss()
+            self._window.set_visible(False)
+            self._engine.desktop_visible = False
+            return True
+        return False
+
     def _quit(self, action=None, param=None):
+        if self._close_desktop():
+            return
         if self._mini_active():
             self._mini_player.dismiss()
         self._player.stop()
         self._window.destroy()
 
     def do_activate(self):
+        if self._engine:
+            self._engine.desktop_visible = True
         if not self._window:
             self._window = Window(self)
+            self._window.connect("close-request", self._close_desktop)
             self.notify("window")
             icon = self.props.application_id
             if icon == 'org.gnome.Music.Mod':
@@ -272,6 +298,15 @@ class Application(Adw.Application):
             self._window.set_default_icon_name(icon)
             if self.props.application_id == "org.gnome.Music.Devel":
                 self._window.get_style_context().add_class('devel')
-            MPRIS(self)
+            if self._mpris is None:
+                self._mpris = MPRIS(self)
+            else:
+                self._mpris.attach_desktop(self)
+            if (self._player.props.current_song is not None
+                    or self._player.props.radio_mode
+                    or self._player.props.audiobook is not None):
+                self._player.emit("song-changed")
+                self._player.emit("queue-changed")
+                self._player.notify("state")
 
         self._show_main()

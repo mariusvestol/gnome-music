@@ -87,3 +87,4 @@ gnome-music
 # Local runtime resources and tests
 .local-build/
 __pycache__/
+/terminal/target/

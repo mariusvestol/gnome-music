@@ -28,18 +28,19 @@ import typing
 
 import gi
 gi.require_versions({"Grl": "0.3", "Tracker": "3.0"})
-from gi.repository import Grl, Gio, Gtk, GLib, GObject, Tracker
+from gi.repository import Grl, Gio, GLib, GObject, Tracker
 
 from gnomemusic.asyncqueue import AsyncQueue
-from gnomemusic.corealbum import CoreAlbum
-from gnomemusic.coreartist import CoreArtist
-from gnomemusic.coredisc import CoreDisc
 from gnomemusic.coresong import CoreSong
 from gnomemusic.grilowrappers.grltrackerplaylists import (
     GrlTrackerPlaylists, Playlist)
 from gnomemusic.trackerwrapper import TrackerWrapper
 from gnomemusic.utils import CoreObjectType
 if typing.TYPE_CHECKING:
+    from gi.repository import Gtk
+    from gnomemusic.corealbum import CoreAlbum
+    from gnomemusic.coreartist import CoreArtist
+    from gnomemusic.coredisc import CoreDisc
     from gnomemusic.application import Application
     from gnomemusic.coremodel import CoreModel
     from gnomemusic.musiclogger import MusicLogger
@@ -102,7 +103,7 @@ class GrlTrackerWrapper(GObject.GObject):
 
     def __init__(
             self, source: Grl.Source, application: Application,
-            tracker_wrapper: TrackerWrapper) -> None:
+            tracker_wrapper: TrackerWrapper, *, desktop=True) -> None:
         """Initialize the Tracker wrapper
 
         :param Grl.TrackerSource source: The Tracker source to wrap
@@ -115,15 +116,9 @@ class GrlTrackerWrapper(GObject.GObject):
         self._application: Application = application
         cm: CoreModel = application.props.coremodel
         self._log: MusicLogger = application.props.log
-        self._songs_model = Gio.ListStore.new(CoreSong)
-        cm.props.songs_proxy.append(self._songs_model)
-        self._source: Optional[Grl.Source] = None
-        self._albums_model = Gio.ListStore.new(CoreAlbum)
-        cm.props.albums_proxy.append(self._albums_model)
-        self._album_ids: Dict[str, CoreAlbum] = {}
-        self._artists_model = Gio.ListStore.new(CoreArtist)
-        cm.props.artists_proxy.append(self._artists_model)
-        self._artist_ids: Dict[str, CoreArtist] = {}
+        self._desktop = False
+        self._songs_model = (Gio.ListStore.new(CoreSong) if desktop
+                             else cm.props.songs)
         self._hash: Dict[str, CoreSong] = {}
         self._batch_changed_media_ids: Dict[
             Grl.SourceChangeType, List[str]] = {}
@@ -132,21 +127,6 @@ class GrlTrackerWrapper(GObject.GObject):
         self._tracker_wrapper: TrackerWrapper = tracker_wrapper
         self._notificationmanager: NotificationManager = (
             application.props.notificationmanager)
-
-        self._songs_search: Gtk.FilterListModel = Gtk.FilterListModel.new(
-            self._songs_model)
-        self._songs_search.set_filter(Gtk.AnyFilter())
-        cm.props.songs_search_proxy.append(self._songs_search)
-
-        self._albums_search: Gtk.FilterListModel = Gtk.FilterListModel.new(
-            self._albums_model)
-        self._albums_search.set_filter(Gtk.AnyFilter())
-        cm.props.albums_search_proxy.append(self._albums_search)
-
-        self._artists_search: Gtk.FilterListModel = Gtk.FilterListModel.new(
-            self._artists_model)
-        self._artists_search.set_filter(Gtk.AnyFilter())
-        cm.props.artists_search_proxy.append(self._artists_search)
 
         self._fast_options: Grl.OperationOptions = Grl.OperationOptions()
         self._fast_options.set_type_filter(Grl.TypeFilter.AUDIO)
@@ -172,6 +152,43 @@ class GrlTrackerWrapper(GObject.GObject):
         self.props.source = source
 
         self._initial_songs_fill()
+        if desktop:
+            self.attach_desktop(application)
+
+    def attach_desktop(self, application):
+        from gi.repository import Gtk
+        from gnomemusic.corealbum import CoreAlbum
+        from gnomemusic.coreartist import CoreArtist
+
+        self._desktop = True
+        self._application = application
+        self._notificationmanager = application.props.notificationmanager
+        cm = application.props.coremodel
+        cm.props.songs_proxy.append(self._songs_model)
+        if self._tracker_playlists:
+            self._tracker_playlists.attach_filters(cm)
+        self._albums_model = Gio.ListStore.new(CoreAlbum)
+        cm.props.albums_proxy.append(self._albums_model)
+        self._album_ids: Dict[str, CoreAlbum] = {}
+        self._artists_model = Gio.ListStore.new(CoreArtist)
+        cm.props.artists_proxy.append(self._artists_model)
+        self._artist_ids: Dict[str, CoreArtist] = {}
+
+        self._songs_search: Gtk.FilterListModel = Gtk.FilterListModel.new(
+            self._songs_model)
+        self._songs_search.set_filter(Gtk.AnyFilter())
+        cm.props.songs_search_proxy.append(self._songs_search)
+
+        self._albums_search: Gtk.FilterListModel = Gtk.FilterListModel.new(
+            self._albums_model)
+        self._albums_search.set_filter(Gtk.AnyFilter())
+        cm.props.albums_search_proxy.append(self._albums_search)
+
+        self._artists_search: Gtk.FilterListModel = Gtk.FilterListModel.new(
+            self._artists_model)
+        self._artists_search.set_filter(Gtk.AnyFilter())
+        cm.props.artists_search_proxy.append(self._artists_search)
+
         self._initial_albums_fill()
         self._initial_artists_fill()
 
@@ -237,9 +254,10 @@ class GrlTrackerWrapper(GObject.GObject):
                     "Removed media(s): {}".format(media_ids))
                 self._remove_media(media_ids)
 
-        self._check_album_change()
-        self._check_artist_change()
-        if self._tracker_playlists is not None:
+        if self._desktop:
+            self._check_album_change()
+            self._check_artist_change()
+        if self._desktop and self._tracker_playlists is not None:
             self._tracker_playlists.check_smart_playlist_change()
 
         self._batch_changed_media_ids = {}
@@ -316,6 +334,7 @@ class GrlTrackerWrapper(GObject.GObject):
             if media.get_id() in self._album_ids.keys():
                 album = self._album_ids[media.get_id()]
             else:
+                from gnomemusic.corealbum import CoreAlbum
                 album = CoreAlbum(self._application, media)
 
             album_ids[media.get_id()] = album
@@ -392,6 +411,7 @@ class GrlTrackerWrapper(GObject.GObject):
             if media.get_id() in self._artist_ids.keys():
                 artist = self._artist_ids[media.get_id()]
             else:
+                from gnomemusic.coreartist import CoreArtist
                 artist = CoreArtist(self._application, media)
 
             artist_ids[media.get_id()] = artist
@@ -540,6 +560,7 @@ class GrlTrackerWrapper(GObject.GObject):
             self._fast_options, _add_to_model)
 
     def _initial_albums_fill(self) -> None:
+        from gnomemusic.corealbum import CoreAlbum
         self._notificationmanager.push_loading()
         albums_added: List[int] = []
 
@@ -611,6 +632,7 @@ class GrlTrackerWrapper(GObject.GObject):
             _add_to_albums_model)
 
     def _initial_artists_fill(self) -> None:
+        from gnomemusic.coreartist import CoreArtist
         self._notificationmanager.push_loading()
         artists_added: List[int] = []
 
@@ -730,6 +752,7 @@ class GrlTrackerWrapper(GObject.GObject):
                 return
 
             if not media:
+                from gi.repository import Gtk
                 custom_filter = Gtk.CustomFilter()
                 custom_filter.set_filter_func(albums_filter, albums)
                 model.set_filter(custom_filter)
@@ -751,6 +774,7 @@ class GrlTrackerWrapper(GObject.GObject):
         :param Grl.Media media: The media with the album id
         :param Gtk.SortListModel disc_model: The model to fill
         """
+        from gnomemusic.coredisc import CoreDisc
         self._notificationmanager.push_loading()
         album_id = media.get_id()
 
@@ -888,6 +912,7 @@ class GrlTrackerWrapper(GObject.GObject):
                 return
 
             if media is None:
+                from gi.repository import Gtk
                 custom_filter = Gtk.CustomFilter()
                 custom_filter.set_filter_func(_filter_func)
                 model.set_filter(custom_filter)
@@ -976,6 +1001,7 @@ class GrlTrackerWrapper(GObject.GObject):
                 return
 
             if not media:
+                from gi.repository import Gtk
                 custom_filter = Gtk.CustomFilter()
                 custom_filter.set_filter_func(artist_filter)
                 self._artists_search.set_filter(custom_filter)
@@ -1047,6 +1073,7 @@ class GrlTrackerWrapper(GObject.GObject):
                 return
 
             if not media:
+                from gi.repository import Gtk
                 custom_filter = Gtk.CustomFilter()
                 custom_filter.set_filter_func(album_filter)
                 self._albums_search.set_filter(custom_filter)
@@ -1123,6 +1150,7 @@ class GrlTrackerWrapper(GObject.GObject):
                 return
 
             if not media:
+                from gi.repository import Gtk
                 custom_filter = Gtk.CustomFilter()
                 custom_filter.set_filter_func(songs_filter)
                 self._songs_search.set_filter(custom_filter)

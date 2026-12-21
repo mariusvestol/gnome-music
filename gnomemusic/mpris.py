@@ -32,7 +32,7 @@ from gnomemusic.grilowrappers.grltrackerplaylists import Playlist
 from gnomemusic.gstplayer import Playback
 from gnomemusic.player import RepeatMode
 from gnomemusic.utils import View
-from gnomemusic.widgets.songwidget import SongWidget
+from gnomemusic.coresong import CoreSong
 
 
 class DBusInterface:
@@ -301,8 +301,7 @@ class MPRIS(DBusInterface):
         self._log = app.props.log
         self._player = app.props.player
         self._watched_song = None
-        self._reader = app.props.window.views[View.AUDIOBOOK]
-        self._reader.connect('chapters-changed', self._on_book_duration)
+        self._reader = None
         self._player.connect(
             'song-changed', self._on_current_song_changed)
         self._player.connect('notify::state', self._on_player_state_changed)
@@ -321,20 +320,17 @@ class MPRIS(DBusInterface):
         self._coremodel = app.props.coremodel
         self._player_model = self._coremodel.props.playlist_sort
         self._player_model_changed_id = None
-
-        self._coremodel.connect(
-            "playlist-loaded", self._on_player_playlist_changed)
-
-        self._playlists_model = self._coremodel.props.playlists_sort
+        self._playlists_model = (self._coremodel.props.playlists_sort
+                                 if app.props.window is not None
+                                 else self._coremodel.props.playlists)
+        self._recent_playlist = None
+        if app.props.window is not None:
+            self.attach_desktop(app)
         n_items = self._playlists_model.get_n_items()
         self._on_playlists_items_changed(
             self._playlists_model, 0, n_items, n_items)
         self._playlists_model.connect(
             "items-changed", self._on_playlists_items_changed)
-
-        self._recent_playlist = self._coremodel.props.recent_playlist
-        self._recent_playlist.connect(
-            "items-changed", self._on_recent_playlist_changed)
 
         self._player_playlist_type = None
         self._path_list = []
@@ -346,6 +342,22 @@ class MPRIS(DBusInterface):
         self._previous_loop_status = ""
         self._previous_mpris_playlist = self._get_active_playlist()
         self._previous_playback_status = "Stopped"
+
+    def attach_desktop(self, app):
+        """Keep the same media-key endpoint as GTK joins the session."""
+        self._app = app
+        self._reader = app.props.window.views[View.AUDIOBOOK]
+        self._reader.connect('chapters-changed', self._on_book_duration)
+        self._coremodel = app.props.coremodel
+        if self._player_model_changed_id is not None:
+            self._player_model.disconnect(self._player_model_changed_id)
+            self._player_model_changed_id = None
+        self._player_model = self._coremodel.props.playlist_sort
+        self._coremodel.connect(
+            "playlist-loaded", self._on_player_playlist_changed)
+        self._recent_playlist = self._coremodel.props.recent_playlist
+        self._recent_playlist.connect(
+            "items-changed", self._on_recent_playlist_changed)
 
     def _get_playback_status(self):
         state = self._player.props.state
@@ -385,8 +397,8 @@ class MPRIS(DBusInterface):
         book = self._player.props.audiobook
         if book is not None and track_id == self._get_song_dbus_path():
             mini = getattr(self._app, '_mini_player', None)
-            transcript = (self._reader.transcript if self._reader.book is book
-                          else None)
+            transcript = (self._reader.transcript
+                          if self._reader and self._reader.book is book else None)
             if not transcript and mini and mini._book is book:
                 transcript = mini._transcript
             if transcript:
@@ -471,7 +483,8 @@ class MPRIS(DBusInterface):
         if track_nr > 0:
             metadata['xesam:trackNumber'] = GLib.Variant('i', track_nr)
 
-        art_url = coresong.props.thumbnail
+        art_url = (coresong.props.thumbnail if getattr(self, '_reader', None)
+                   else coresong.props.media.get_thumbnail() or 'generic')
         if art_url != "generic":
             metadata['mpris:artUrl'] = GLib.Variant('s', art_url)
 
@@ -704,11 +717,13 @@ class MPRIS(DBusInterface):
 
     def _raise(self):
         """Brings user interface to the front (MPRIS Method)."""
-        self._app.do_activate()
+        if self._reader is not None:
+            self._app.do_activate()
 
     def _quit(self):
         """Causes the media player to stop running (MPRIS Method)."""
-        self._app.quit()
+        if self._reader is not None:
+            self._app.activate_action("quit", None)
 
     def _next(self):
         """Skips to the next track in the tracklist (MPRIS Method)."""
@@ -837,8 +852,8 @@ class MPRIS(DBusInterface):
         new_coresong = self._player_model[new_position]
 
         self._player.play(new_coresong)
-        current_coresong.props.state = SongWidget.State.PLAYED
-        new_coresong.props.state = SongWidget.State.PLAYING
+        current_coresong.props.state = CoreSong.State.PLAYED
+        new_coresong.props.state = CoreSong.State.PLAYING
 
     def _track_list_replaced(self, track_paths, current_song_path):
         """Indicate that the entire tracklist has been replaced.
@@ -854,6 +869,11 @@ class MPRIS(DBusInterface):
         self._dbus_emit_signal("TrackListReplaced", parameters)
 
     def _load_player_playlist(self, playlist):
+        if self._reader is None:
+            if playlist.props.model.get_n_items():
+                self._player.play_selection(playlist.props.model, 0)
+            return
+
         def _on_playlist_loaded(klass, playlist_type):
             self._player.play()
             self._coremodel.disconnect(loaded_id)
@@ -923,11 +943,11 @@ class MPRIS(DBusInterface):
         if interface_name == MPRIS.MEDIA_PLAYER2_IFACE:
             application_id = self._app.props.application_id
             return {
-                'CanQuit': GLib.Variant('b', True),
+                'CanQuit': GLib.Variant('b', self._reader is not None),
                 'Fullscreen': GLib.Variant('b', False),
                 'CanSetFullscreen': GLib.Variant('b', False),
-                'CanRaise': GLib.Variant('b', True),
-                'HasTrackList': GLib.Variant('b', True),
+                'CanRaise': GLib.Variant('b', self._reader is not None),
+                'HasTrackList': GLib.Variant('b', self._reader is not None),
                 'Identity': GLib.Variant('s', 'Music'),
                 'DesktopEntry': GLib.Variant('s', application_id),
                 'SupportedUriSchemes': GLib.Variant('as', [

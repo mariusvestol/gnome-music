@@ -202,6 +202,68 @@ The application uses its own ID and settings path, `/org/gnome/Music/Mod/`.
 It shares the music library and saved playlists with GNOME Music. The queue
 is temporary and lasts for the current app session; sound settings persist.
 
+## Music in a terminal
+
+After the normal Music installation, use a recent stable Rust toolchain with
+Cargo and a C linker to build the optional terminal interface. Close any
+window running a version from before terminal support once. Then run
+
+```sh
+./install-terminal.sh
+music
+```
+
+The installer links `~/.local/bin/music` to this checkout's release binary.
+Keep the checkout in place and include `~/.local/bin` in your PATH. Run the
+installer again after pulling terminal changes. The build uses Cargo.lock.
+No Rust tools or network connection are needed to play local music afterwards.
+
+Start either interface first. Opening the other joins the same session, including
+the current position, manual queue, shuffle, repeat, favorites and sound settings.
+Closing one interface leaves playback running for the others. Closing the last
+one stops playback and discards the temporary queue. The player also notices
+when a terminal disconnects unexpectedly. There is no login service or autostart.
+
+| Keys | Action |
+| --- | --- |
+| `1`–`9` | Songs, albums, artists, genres, playlists, favorites, queue, radio, audiobooks |
+| `Tab` / `Shift+Tab`, `h` / `l` | Switch sections |
+| `↑` / `↓`, `j` / `k`, `PgUp` / `PgDn`, `g` / `G` | Move through a list |
+| `/`, `Enter`, `Esc` | Filter the current list, keep the filter, clear it or go back |
+| `Enter` | Open a collection or play from the selected row in the visible list |
+| `Space`, `x`, `p` / `n` | Play or pause, stop, previous or next |
+| `←` / `→`, `+` / `-`, `m` | Seek ten seconds, change Music volume, mute |
+| `a` / `A` | Append to the manual queue or play next |
+| `7`, then `J` / `K`, `P`, `d`, `C` | Move down or up, promote to first, remove, clear upcoming songs |
+| `f` / `F` | Star the highlighted song or the song playing now |
+| `s`, `r`, `e`, `<` / `>` | Shuffle, cycle repeat, toggle the saved EQ, adjust crossfade by one second |
+| `[` / `]`, `u` | Change audiobook speed, return from radio or a book to the local queue |
+| `t`, `?`, `q` | Switch between light and dark accent palettes, show help, close this terminal client |
+
+A dot marks manual entries in **Up Next**. Clear the filter with Esc before
+reordering or removing entries. Starting another collection preserves those
+manual entries. To play a full album, clear any active search inside it first.
+For synchronized book text, chapter navigation, playlist editing and detailed
+EQ settings, open the desktop window.
+
+### How the two interfaces share playback
+
+The Rust front end uses Ratatui and the user's D-Bus session. The first launcher
+claims `org.gnome.Music.Mod.Engine1`. The owner runs one Python/GStreamer player,
+the existing Grilo/Tracker library and the MPRIS media controls. A terminal-only
+start does not load GTK or need a graphical display. Opening Music later loads
+GTK in that process and wraps the existing stores in desktop views. Closing the
+window while a terminal remains hides it, so GTK stays in memory until the last
+client exits. The desktop and engine share a process and a crash can affect both.
+
+The terminal reads a small status snapshot every 750 ms and after commands.
+Library and queue revisions control when it fetches lists. It only requests
+audiobooks when you open their section. Local library browsing requires your
+normal Tracker index and session bus. Radio needs internet and starts on demand.
+For startup errors after a terminal launch see
+`$XDG_STATE_HOME/gnome-music-mod/terminal.log`, normally
+`~/.local/state/gnome-music-mod/terminal.log`.
+
 ## Audiobooks: adding books and synchronized text
 
 An **MP3 is sufficient**. JSON is optional and can be added later; no PDF,
@@ -384,6 +446,17 @@ the radio tests use ffmpeg and a local HTTP fixture, not public stations):
 
 The GTK tests need a display; an Xvfb display can be used in headless setups.
 No music files or saved playlists are changed by the tests.
+
+To test the terminal, build the release binary and run the tests in a graphical
+session or under Xvfb. The integration tests use a private D-Bus session,
+temporary Tracker data and silent audio sinks. Both startup orders and an
+abrupt terminal disconnect are exercised when the binary and display are present.
+
+```sh
+cargo test --manifest-path terminal/Cargo.toml --locked --release
+cargo build --manifest-path terminal/Cargo.toml --locked --release
+/usr/bin/python3 -m unittest discover -s tests -p 'test_terminal.py' -v
+```
 
 Radio song information is an optional module: `gnomemusic/radiometadata.py`.
 Set its `ENABLED` constant to `False` and reopen Music to disable it, including

@@ -22,13 +22,14 @@
 # code, but you are not obligated to do so.  If you do not wish to do so,
 # delete this exception statement from your version.
 
+from __future__ import annotations
+
 import weakref
 
 import gi
 gi.require_version("Grl", "0.3")
-from gi.repository import Grl, GLib, GObject, Gtk
+from gi.repository import Grl, GLib, GObject
 
-from gnomemusic.grilowrappers.grlsearchwrapper import GrlSearchWrapper
 from gnomemusic.grilowrappers.grltrackerwrapper import GrlTrackerWrapper
 from gnomemusic.trackerwrapper import TrackerState, TrackerWrapper
 
@@ -49,16 +50,21 @@ class CoreGrilo(GObject.GObject):
 
     _theaudiodb_api_key = "195003"
 
+    __gsignals__ = {
+        'favorite-changed': (GObject.SignalFlags.RUN_FIRST, None, ())
+    }
+
     cover_sources = GObject.Property(type=bool, default=False)
     tracker_available = GObject.Property(type=int)
 
-    def __init__(self, application):
+    def __init__(self, application, *, desktop=True):
         """Initiate the CoreGrilo object
 
         :param Application application: The Application instance to use
         """
         super().__init__()
 
+        self._desktop = desktop
         self._application = application
         self._coremodel = self._application.props.coremodel
         self._log = application.props.log
@@ -94,6 +100,24 @@ class CoreGrilo(GObject.GObject):
         else:
             self._on_tracker_available_changed(None, None)
 
+        if desktop:
+            self._activate_desktop_plugins()
+
+        # Media objects can still be alive at interpreter shutdown. Running
+        # Grl.deinit from atexit invalidates their metadata registry before
+        # their final unref. Only deinitialize on normal object disposal.
+        weakref.finalize(self, Grl.deinit).atexit = False
+
+    def attach_desktop(self, application):
+        """Expand the existing Tracker catalogue without reopening the DB."""
+        self._desktop = True
+        self._application = application
+        self._coremodel = application.props.coremodel
+        for wrapper in self._wrappers.values():
+            wrapper.attach_desktop(application)
+        self._activate_desktop_plugins()
+
+    def _activate_desktop_plugins(self):
         for plugin in self._registry.get_plugins(False):
             plugin_id = plugin.get_id()
             # Activate the Tracker plugin only when TrackerWrapper
@@ -105,11 +129,6 @@ class CoreGrilo(GObject.GObject):
                 except GLib.GError:
                     self._log.debug(
                         "Failed to activate {} plugin.".format(plugin_id))
-
-        # Media objects can still be alive at interpreter shutdown. Running
-        # Grl.deinit from atexit invalidates their metadata registry before
-        # their final unref. Only deinitialize on normal object disposal.
-        weakref.finalize(self, Grl.deinit).atexit = False
 
     def _on_tracker_available_changed(self, klass, value):
         # FIXME:No removal support yet.
@@ -153,18 +172,21 @@ class CoreGrilo(GObject.GObject):
         if (source.props.source_id == "grl-tracker3-source"
                 and self._tracker_wrapper.location_filter() is not None):
             new_wrapper = GrlTrackerWrapper(
-                source, self._application, self._tracker_wrapper)
+                source, self._application, self._tracker_wrapper,
+                desktop=self._desktop)
             self._wrappers[source.props.source_id] = new_wrapper
             self._log.debug("Adding wrapper {}".format(new_wrapper))
             music_dir = GLib.get_user_special_dir(
                 GLib.UserDirectory.DIRECTORY_MUSIC)
             self._log.debug("XDG Music dir is: {}".format(music_dir))
-        elif (source.props.source_id not in self._search_wrappers.keys()
+        elif (self._desktop
+                and source.props.source_id not in self._search_wrappers.keys()
                 and source.props.source_id not in self._wrappers.keys()
                 and source.props.source_id != "grl-tracker3-source"
                 and source.get_supported_media() & Grl.MediaType.AUDIO
                 and source.supported_operations() & Grl.SupportedOps.SEARCH
                 and "net:internet" not in source.props.source_tags):
+            from gnomemusic.grilowrappers.grlsearchwrapper import GrlSearchWrapper
             self._search_wrappers[source.props.source_id] = GrlSearchWrapper(
                 source, self._application)
             self._log.debug("Adding search source {}".format(source))
@@ -237,6 +259,8 @@ class CoreGrilo(GObject.GObject):
         :param str tag: tag to update
         """
         self._tracker_wrapper.update_tag(media, tag)
+        if tag == 'favorite':
+            self.emit('favorite-changed')
 
     def search(self, text):
         for wrapper in self._wrappers.values():

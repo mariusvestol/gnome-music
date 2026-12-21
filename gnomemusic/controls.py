@@ -1,0 +1,252 @@
+# SPDX-License-Identifier: GPL-2.0-or-later WITH GStreamer-exception-2008
+"""Versioned snapshots of the live Music models for local front ends."""
+
+from gnomemusic.genres import song_genres
+from gnomemusic.gstplayer import Playback
+from gnomemusic.radio import NRJ_FRANCE
+from gnomemusic.trackerwrapper import TrackerState
+
+
+def song_row(song):
+    p = song.props
+    return dict(id=p.grlid, title=p.title or '', artist=p.artist or '',
+                album=p.album or '', album_artist=p.album_artist or '',
+                genres=list(song_genres(song).values()), favorite=p.favorite,
+                number=p.track_number, disc=p.album_disc_number,
+                duration=max(0, p.duration))
+
+
+def playlist_id(playlist):
+    return playlist.props.pl_id or playlist.props.tag_text
+
+
+def index(request, key, count):
+    value = request.get(key)
+    if type(value) is not int or not 0 <= value < count:
+        raise ValueError('Selection changed. Try again.')
+    return value
+
+
+class Controls:
+    """Exists only while a terminal is attached. No timer on the audio side."""
+
+    def __init__(self, application):
+        self._handlers = []
+        self._folder = None
+        self._book_error = ''
+        self._lists = {}
+        self._library_revision = self._queue_revision = self._book_revision = 1
+        self._tracks = {}
+        self._catalog_revision = 0
+        self._player = application.props.player
+        self._settings = application.props.settings
+        self._watch(self._player, 'queue-changed', self._queue_changed)
+        self._watch(application.props.coregrilo, 'favorite-changed',
+                    self._library_changed)
+        self._persistent = len(self._handlers)
+        self.attach_models(application)
+
+    def _watch(self, obj, signal, callback):
+        self._handlers.append((obj, obj.connect(signal, callback)))
+
+    def _disconnect(self, keep):
+        while len(self._handlers) > keep:
+            obj, handler = self._handlers.pop()
+            obj.disconnect(handler)
+
+    def attach_models(self, application):
+        self._disconnect(self._persistent)
+        self._lists.clear()
+        self._app = application
+        self._core = application.props.coremodel.props
+        for model in (self._core.songs, self._core.playlists):
+            self._watch(model, 'items-changed', self._library_changed)
+        self._library_changed()
+
+    def close(self):
+        self._disconnect(0)
+        if self._folder:
+            self._folder.close()
+
+    def _library_changed(self, *args):
+        self._library_revision += 1
+
+    def _queue_changed(self, *args):
+        self._queue_revision += 1
+
+    def _books_changed(self, *args):
+        self._book_revision += 1
+
+    def _books_error(self, message):
+        self._book_error = message
+        self._books_changed()
+
+    def _state(self):
+        player = self._player
+        p = player.props
+        current = p.current_song
+        station = p.radio_station
+        book = p.audiobook
+        metadata = p.radio_metadata
+        if station:
+            title = metadata.title if metadata else station.name
+            artist = metadata.artist if metadata else p.radio_status
+            kind, key = 'Radio', station.id
+        elif book:
+            title, artist = book.title, p.audiobook_status or 'Audiobook'
+            kind, key = 'Audiobooks', book.id
+        elif current is not None:
+            title, artist = current.props.title, current.props.artist
+            kind, key = 'Songs', current.props.grlid
+        else:
+            title, artist, kind, key = '', '', '', ''
+        return dict(
+            title=title or '', artist=artist or '', kind=kind, id=key,
+            favorite=bool(current and current.props.favorite),
+            pending=len(self._core.playlist) > 0,
+            state=Playback(p.state).name, volume=p.volume, muted=p.muted,
+            shuffle=p.repeat_mode.shuffled, repeat=p.repeat_mode.loop.name,
+            elapsed=max(0, player.get_position()), duration=max(0, p.duration),
+            rate=p.playback_rate,
+            equalizer=self._settings.get_boolean('equalizer-enabled'),
+            fade=self._settings.get_double('crossfade-seconds'),
+            light=self._settings.get_string('accent-color-light'),
+            dark=self._settings.get_string('accent-color-dark'),
+            indexed=(self._app.props.coregrilo.props.tracker_available
+                     == TrackerState.AVAILABLE),
+            library=self._library_revision, queue=self._queue_revision,
+            books=self._book_revision, book_error=self._book_error)
+
+    def _index_tracks(self):
+        if self._catalog_revision != self._library_revision:
+            self._tracks = {s.props.grlid: s for s in self._core.songs if s.props.url}
+            self._catalog_revision = self._library_revision
+
+    def _catalog(self):
+        self._index_tracks()
+        return dict(revision=self._library_revision,
+                    tracks=[song_row(s) for s in self._tracks.values()],
+                    playlists=[dict(id=playlist_id(pl), title=pl.props.title or '')
+                               for pl in self._core.playlists],
+                    station=dict(id=NRJ_FRANCE.id, title=NRJ_FRANCE.name))
+
+    def _playlist(self, key):
+        pl = next((pl for pl in self._core.playlists if playlist_id(pl) == key), None)
+        if pl is None:
+            raise ValueError('Playlist unavailable')
+        model = pl.props.model
+        if key not in self._lists:
+            self._lists[key] = model
+            self._watch(model, 'items-changed', self._library_changed)
+            self._watch(pl, 'playlist-loaded', self._library_changed)
+        return [song.props.grlid for song in model]
+
+    def _books(self):
+        controller = self._player.audiobooks
+        if not self._folder:
+            from gnomemusic.audiobookfiles import FolderLibrary
+            self._folder = FolderLibrary(controller.folder, controller.library,
+                                         self._books_changed, self._books_error)
+            self._folder.start()
+        return [dict(id=b.id, title=b.title, duration=max(0, int(b.duration)),
+                     position=max(0, int(b.position))) for b in controller.library.books]
+
+    def _queue(self):
+        player = self._player
+        first = player.props.position + 1 if player.props.queue_song else 0
+        return dict(revision=self._queue_revision, first=first,
+                    manual=len(player.manual_queue_songs()),
+                    tracks=[song_row(s) for s in player.queue_songs()[first:]])
+
+    def _edit_queue(self, op, request):
+        player = self._player
+        if request.get('revision') != self._queue_revision:
+            raise ValueError('Queue changed. Try again.')
+        if op == 'clear':
+            player.clear_queue()
+            return
+        first = player.props.position + 1 if player.props.queue_song else 0
+        size = len(self._core.playlist)
+        pos = index(request, 'index', size)
+        if pos < first:
+            raise ValueError('That song already started')
+        if op == 'jump':
+            player.play_queue_position(pos)
+        elif op == 'remove':
+            player.remove_queue_song(pos)
+        elif op == 'promote':
+            player.move_queue_song(pos, first, manual=True)
+        elif op == 'move':
+            target = index(request, 'target', size)
+            if target >= first:
+                player.move_queue_song(pos, target)
+
+    def handle(self, request):
+        if not isinstance(request, dict):
+            raise ValueError('Expected a command')
+        player, p = self._player, self._player.props
+        op = request.get('op')
+        key = request.get('id')
+        if op == 'catalog':
+            return self._catalog()
+        if op == 'queue':
+            return self._queue()
+        if op == 'playlist':
+            return self._playlist(key)
+        if op == 'books':
+            return self._books()
+        if op in ('add', 'first', 'play', 'star'):
+            self._index_tracks()
+        if op == 'book':
+            book = next((b for b in player.audiobooks.library.books if b.id == key), None)
+            if not book:
+                raise ValueError('Audiobook unavailable')
+            player.play_audiobook(book)
+        elif op == 'radio':
+            player.play_radio(NRJ_FRANCE)
+        elif op in ('clear', 'jump', 'remove', 'move', 'promote'):
+            self._edit_queue(op, request)
+        elif op == 'play':
+            ids = request.get('ids')
+            if not isinstance(ids, list) or len(ids) > 50000:
+                raise ValueError('Invalid selection')
+            selection = index(request, 'index', len(ids))
+            if not all(isinstance(i, str) and i in self._tracks for i in ids):
+                raise ValueError('Library changed. Try again.')
+            player.play_selection([self._tracks[i] for i in ids], selection)
+        elif op in ('add', 'first', 'star'):
+            song = self._tracks.get(key) if key else p.current_song
+            if song is None:
+                raise ValueError('Select a local song')
+            if op == 'star':
+                if not song.props.is_tracker:
+                    raise ValueError('This song cannot be starred')
+                song.props.favorite = not song.props.favorite
+            else:
+                player.enqueue(song, play_next=op == 'first')
+        elif op in ('volume', 'seek', 'rate'):
+            delta = request.get('delta')
+            if type(delta) not in (int, float) or not -60 <= delta <= 60:
+                raise ValueError('Invalid adjustment')
+            if op == 'volume':
+                player.set_volume((0 if p.muted else p.volume) + delta)
+            elif op == 'seek':
+                player.set_position(min(p.duration - .1, player.get_position() + delta))
+            elif p.audiobook:
+                player.audiobooks.set_speed(max(.5, min(2., p.playback_rate + delta)))
+        elif op == 'fade':
+            seconds = self._settings.get_double('crossfade-seconds')
+            step = index(request, 'step', 2) * 2 - 1
+            self._settings.set_double('crossfade-seconds', min(12., max(0., seconds + step)))
+        elif op == 'equalizer':
+            enabled = self._settings.get_boolean('equalizer-enabled')
+            self._settings.set_boolean('equalizer-enabled', not enabled)
+        elif op != 'state':
+            actions = dict(toggle=player.play_pause, stop=player.stop,
+                           resume=player.resume_music, mute=player.toggle_mute,
+                           next=player.next, previous=player.previous,
+                           shuffle=player.toggle_shuffle, repeat=player.cycle_repeat)
+            if op not in actions:
+                raise ValueError('Unknown command')
+            actions[op]()
+        return self._state()

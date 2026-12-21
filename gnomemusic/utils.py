@@ -28,7 +28,7 @@ import re
 import unicodedata
 
 from gettext import gettext as _
-from gi.repository import Gio, GLib, Gtk
+from gi.repository import Gio, GLib
 
 from gnomemusic.musiclogger import MusicLogger
 
@@ -214,8 +214,8 @@ def natural_sort_names(name_a: str, name_b: str) -> int:
     extract_a = _extract_numbers(name_a)
     extract_b = _extract_numbers(name_b)
     if extract_a < extract_b:
-        return Gtk.Ordering.SMALLER
+        return -1
     elif extract_a > extract_b:
-        return Gtk.Ordering.LARGER
+        return 1
     else:
-        return Gtk.Ordering.EQUAL
+        return 0

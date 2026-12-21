@@ -52,13 +52,14 @@ def radio_metadata(title, artist=''):
     return RadioMetadata(title, '' if is_id(artist) else artist)
 
 
-def attach(bus, publish, url=''):
+def attach(bus, publish, url='', want_art=lambda: True):
     """Observe the existing audio bus only when this feature is enabled."""
-    return _MetadataReader(bus, publish, url) if ENABLED else None
+    return _MetadataReader(bus, publish, url, want_art) if ENABLED else None
 
 
 class _MetadataReader:
-    def __init__(self, bus, publish, url):
+    def __init__(self, bus, publish, url, want_art):
+        self._want_art = want_art
         self._bus = bus
         self._publish = publish
         self._last_raw = None
@@ -104,6 +105,6 @@ class _MetadataReader:
                 from gnomemusic.nrjmetadata import NrjMetadata, broadcast_id
                 track = broadcast_id(raw[0]) if metadata is None else None
                 if track and self._lookup is None:
-                    self._lookup = NrjMetadata(self._on_lookup)
+                    self._lookup = NrjMetadata(self._on_lookup, self._want_art)
                 if self._lookup is not None:
                     self._lookup.set_track(track)

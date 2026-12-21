@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Run the local Music variant using Ubuntu's installed runtime libraries."""
 import faulthandler
+import fcntl
 import os
 from pathlib import Path
 import shutil
@@ -13,15 +14,25 @@ faulthandler.enable()
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / '.local-build'
 BUILD.mkdir(exist_ok=True)
-schema = (ROOT / 'data/org.gnome.Music.gschema.xml').read_text()
-schema = schema.replace('path="/org/gnome/Music/"',
-                        'path="/org/gnome/Music/Mod/"')
-(BUILD / 'org.gnome.Music.gschema.xml').write_text(schema)
-subprocess.run(['glib-compile-schemas', '--strict', str(BUILD)], check=True)
-subprocess.run([
-    'glib-compile-resources', str(ROOT / 'data/org.gnome.Music.gresource.xml'),
-    '--sourcedir=' + str(ROOT / 'data'),
-    '--target=' + str(BUILD / 'org.gnome.Music.gresource')], check=True)
+# Two terminals or the desktop can launch together before D-Bus election.
+# Serialize resource writes. A terminal-only session needs just the schema.
+with (BUILD / 'build.lock').open('a') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    schema = (ROOT / 'data/org.gnome.Music.gschema.xml').read_text()
+    schema = schema.replace('path="/org/gnome/Music/"',
+                            'path="/org/gnome/Music/Mod/"')
+    target = BUILD / 'org.gnome.Music.gschema.xml'
+    if not target.exists() or target.read_text() != schema:
+        target.write_text(schema)
+    compiled = BUILD / 'gschemas.compiled'
+    if (not compiled.exists() or target.stat().st_mtime_ns > compiled.stat().st_mtime_ns
+            or '--engine' not in sys.argv):
+        subprocess.run(['glib-compile-schemas', '--strict', str(BUILD)], check=True)
+    if '--engine' not in sys.argv:
+        subprocess.run([
+            'glib-compile-resources', str(ROOT / 'data/org.gnome.Music.gresource.xml'),
+            '--sourcedir=' + str(ROOT / 'data'),
+            '--target=' + str(BUILD / 'org.gnome.Music.gresource')], check=True)
 if '--build-only' in sys.argv:
     sys.exit(0)
 if '--install' in sys.argv:
@@ -86,11 +97,6 @@ gettext.bindtextdomain('org.gnome.Music',
 gettext.textdomain('org.gnome.Music')
 import gi
 gi.require_versions({'Adw': '1', 'Gtk': '4.0', 'Gst': '1.0',
-                     'GIRepository': '2.0'})
-from gi.repository import Adw, Gio, Gst
-Gst.init(None)
-Adw.init()
-Gio.resources_register(Gio.Resource.load(str(BUILD / 'org.gnome.Music.gresource')))
-from gnomemusic.application import Application
-app = Application('org.gnome.Music.Mod', '46.0 + Queue & Audio')
-sys.exit(app.run(sys.argv))
+                     'GIRepository': '2.0', 'Tracker': '3.0', 'Grl': '0.3'})
+from gnomemusic.engine import run
+sys.exit(run('--engine' in sys.argv, BUILD / 'org.gnome.Music.gresource'))

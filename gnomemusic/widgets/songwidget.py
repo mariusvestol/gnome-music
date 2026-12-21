@@ -24,7 +24,6 @@
 
 from __future__ import annotations
 
-from enum import IntEnum
 from typing import Optional
 
 from gi.repository import Gdk, GObject, Gtk
@@ -72,12 +71,7 @@ class SongWidget(Gtk.ListBoxRow):
     _play_icon = Gtk.Template.Child()
     _size_group = Gtk.Template.Child()
 
-    class State(IntEnum):
-        """The state of the SongWidget
-        """
-        PLAYED = 0
-        PLAYING = 1
-        UNPLAYED = 2
+    State = CoreSong.State
 
     def __init__(self, coresong, can_dnd=False, show_artist_and_album=False):
         """Instanciates a SongWidget
