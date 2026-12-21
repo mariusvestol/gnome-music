@@ -622,6 +622,23 @@ mod tests {
     }
 
     #[test]
+    fn filtered_track_and_footer_show_the_same_action() {
+        let mut app = library();
+        app.query = "Luc".into();
+        app.rebuild();
+        app.state.id = "c".into();
+        app.state.kind = "Songs".into();
+        let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
+        for (state, icon) in [("PLAYING", "Ⅱ"), ("PAUSED", "▶"), ("LOADING", "…")] {
+            app.state.state = state.into();
+            let frame = terminal.draw(|f| crate::ui::draw(f, &mut app)).unwrap();
+            assert_eq!(frame.buffer[(23, 3)].symbol(), icon);
+            assert_eq!(frame.buffer[(23, 4)].symbol(), " ");
+            assert_eq!(frame.buffer[(2, 16)].symbol(), icon);
+        }
+    }
+
+    #[test]
     fn narrow_wide_and_resize() {
         let mut a = library();
         a.state.duration = 42_000.;

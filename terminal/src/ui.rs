@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 use crate::app::{App, Row, Tab, TABS};
+use crate::engine::State;
 use ratatui::{
     layout::{Constraint as C, Layout, Rect},
     style::{Color, Style, Stylize},
@@ -228,8 +229,7 @@ fn table(f: &mut Frame, app: &mut App, area: Rect, c: &Theme) {
                     t.id == app.state.id && !t.id.is_empty() && !matches!(row, Row::Queue(_));
                 let symbol = match row {
                     Row::Queue(i) if *i < app.queue.manual => "•",
-                    _ if active && app.state.state == "PLAYING" => "▶",
-                    _ if active => "Ⅱ",
+                    _ if active => playback_action(&app.state).0,
                     _ => " ",
                 };
                 let info = match row {
@@ -269,6 +269,16 @@ fn table(f: &mut Frame, app: &mut App, area: Rect, c: &Theme) {
     );
 }
 
+fn playback_action(state: &State) -> (&'static str, &'static str) {
+    match (state.kind.as_str(), state.state.as_str()) {
+        ("Radio", "PLAYING") => ("■", "Stop"),
+        (_, "PLAYING") => ("Ⅱ", "Pause"),
+        ("Radio", "LOADING") => ("…", "Stop"),
+        (_, "LOADING") => ("…", "Play"),
+        _ => ("▶", "Play"),
+    }
+}
+
 fn playback(f: &mut Frame, app: &App, area: Rect, c: &Theme) {
     let state = &app.state;
     let tall = area.height > 3;
@@ -279,14 +289,7 @@ fn playback(f: &mut Frame, app: &App, area: Rect, c: &Theme) {
             area,
         );
     }
-    // The footer shows what Space does. The track list marks the current state.
-    let (icon, action) = match (state.kind.as_str(), state.state.as_str()) {
-        ("Radio", "PLAYING") => ("■", "Stop"),
-        (_, "PLAYING") => ("Ⅱ", "Pause"),
-        ("Radio", "LOADING") => ("…", "Stop"),
-        (_, "LOADING") => ("…", "Play"),
-        _ => ("▶", "Play"),
-    };
+    let (icon, action) = playback_action(state);
     let title = if state.title.is_empty() {
         "Music"
     } else {
