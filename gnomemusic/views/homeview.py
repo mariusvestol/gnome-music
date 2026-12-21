@@ -132,6 +132,7 @@ class HomeView(Adw.Bin):
         self.props.child = Gtk.ScrolledWindow(
             hscrollbar_policy=Gtk.PolicyType.NEVER, child=clamp)
         connect_weak(library, 'changed', self._refresh)
+        connect_weak(library, 'history-changed', self._refresh_history)
         # LibraryBrowse coalesces changes after all sibling GTK models finish
         # updating; reading them within items-changed can see transient gaps.
         self._refresh()
@@ -171,6 +172,26 @@ class HomeView(Adw.Bin):
                 old is new for old, new in zip(previous, items)):
             return
         self._contents[box] = items
+        if isinstance(box, Gtk.Box):
+            # A new listen normally moves one card to the front. Keep the
+            # others attached, including their paintables and focus state.
+            child = box.get_first_child()
+            cards = {}
+            for item in previous:
+                cards[id(item)] = child
+                child = child.get_next_sibling()
+            sibling = None
+            for item in items:
+                card = cards.pop(id(item), None)
+                if card is None:
+                    card = factory(item)
+                    box.insert_child_after(card, sibling)
+                elif card.get_prev_sibling() is not sibling:
+                    box.reorder_child_after(card, sibling)
+                sibling = card
+            for card in cards.values():
+                box.remove(card)
+            return
         while box.get_first_child():
             box.remove(box.get_first_child())
         for item in items:
@@ -196,21 +217,24 @@ class HomeView(Adw.Bin):
             'clicked', lambda *_: self._window.show_genre(group.key))
         return button
 
+    def _refresh_history(self, *args):
+        recent = list(self._library.recent_albums)
+        self._recent_empty.props.visible = not recent
+        self._replace(self._recent, recent, self._album_card)
+        self._replace(self._albums, list(self._library.discovery_albums),
+                      self._album_card)
+
     def _refresh(self, *args):
         playlists = list(self._core.props.user_playlists_sort)
         if not playlists:
             playlists = list(self._core.props.playlists_sort)
         self._replace(self._playlists, playlists[:6],
                       lambda item: PlaylistCard(item, self._app))
-        recent = list(self._library.recent_albums)
-        self._recent_empty.props.visible = not recent
-        self._replace(self._recent, recent, self._album_card)
+        self._refresh_history()
         genres = sorted(
             list(self._library.genres)[1:],
             key=lambda group: (group.key == '', -group.props.count))
         self._replace(self._genres, genres[:6], self._genre_card)
-        self._replace(self._albums, list(self._library.discovery_albums),
-                      self._album_card)
         # A bounded preview; the complete collection stays virtualized.
         from gnomemusic.widgets.genrenavigationpage import artist_card
         artists = list(self._core.props.artists_sort)

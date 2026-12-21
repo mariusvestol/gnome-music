@@ -46,6 +46,151 @@ pub struct Catalog {
     pub station: Track,
 }
 
+// Decode a snapshot directly into its vectors without buffering every song
+// in an intermediate serde representation to distinguish the two replies.
+#[derive(Deserialize)]
+struct CatalogReply {
+    revision: u64,
+    base: Option<u64>,
+    changes: Option<Vec<LibraryEdit>>,
+    tracks: Option<Vec<Track>>,
+    playlists: Option<Vec<Track>>,
+    station: Option<Track>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum LibraryEdit {
+    Star {
+        id: String,
+        favorite: bool,
+    },
+    Replace {
+        track: Track,
+    },
+    Splice {
+        start: usize,
+        removed: Vec<String>,
+        added: Vec<Track>,
+    },
+    Lists {
+        playlists: bool,
+    },
+}
+
+#[derive(Default)]
+pub struct LibraryChanges {
+    pub tracks: bool,
+    pub favorites: bool,
+    pub playlists: bool,
+    pub reload_queue: bool,
+}
+
+impl Catalog {
+    pub fn refresh(&mut self, engine: &Engine, queue: &mut Queue) -> Result<LibraryChanges> {
+        let reply = engine.call(serde_json::json!({"op":"catalog","since":self.revision}))?;
+        if let Some(changes) = self.apply(reply, queue) {
+            return Ok(changes);
+        }
+        *self = engine.call(serde_json::json!({"op":"catalog"}))?;
+        Ok(LibraryChanges::snapshot())
+    }
+
+    fn apply(&mut self, reply: CatalogReply, queue: &mut Queue) -> Option<LibraryChanges> {
+        let Some(base) = reply.base else {
+            *self = Catalog {
+                revision: reply.revision,
+                tracks: reply.tracks?,
+                playlists: reply.playlists?,
+                station: reply.station?,
+            };
+            return Some(LibraryChanges::snapshot());
+        };
+        let edits = reply.changes?;
+        if base != self.revision || reply.revision.checked_sub(base)? != edits.len() as u64 {
+            return None;
+        }
+        // Validate the complete batch before modifying indices in filtered
+        // views. Only insertions/removals need a temporary list of IDs.
+        let mut ids: Option<Vec<&str>> = None;
+        for edit in &edits {
+            match edit {
+                LibraryEdit::Splice {
+                    start,
+                    removed,
+                    added,
+                } => {
+                    let keys = ids
+                        .get_or_insert_with(|| self.tracks.iter().map(|t| t.id.as_str()).collect());
+                    let end = start.checked_add(removed.len())?;
+                    if keys.get(*start..end)? != removed.as_slice() {
+                        return None;
+                    }
+                    keys.splice(*start..end, added.iter().map(|t| t.id.as_str()));
+                }
+                LibraryEdit::Replace { track } => {
+                    let found = match &ids {
+                        Some(keys) => keys.contains(&track.id.as_str()),
+                        None => self.tracks.iter().any(|t| t.id == track.id),
+                    };
+                    if !found {
+                        return None;
+                    }
+                }
+                LibraryEdit::Lists { playlists } if !playlists || reply.playlists.is_none() => {
+                    return None
+                }
+                _ => (),
+            }
+        }
+        let mut changed = LibraryChanges::default();
+        for edit in edits {
+            match edit {
+                LibraryEdit::Star { id, favorite } => {
+                    if let Some(song) = self.tracks.iter_mut().find(|song| song.id == id) {
+                        song.favorite = favorite;
+                    }
+                    for song in queue.tracks.iter_mut().filter(|song| song.id == id) {
+                        song.favorite = favorite;
+                    }
+                    changed.favorites = true;
+                }
+                LibraryEdit::Replace { track } => {
+                    let row = self.tracks.iter_mut().find(|song| song.id == track.id)?;
+                    *row = track;
+                    changed.tracks = true;
+                    changed.reload_queue = true;
+                }
+                LibraryEdit::Splice {
+                    start,
+                    removed,
+                    added,
+                } => {
+                    self.tracks.splice(start..start + removed.len(), added);
+                    changed.tracks = true;
+                }
+                LibraryEdit::Lists { .. } => changed.playlists = true,
+            }
+        }
+        if let Some(lists) = reply.playlists {
+            self.playlists = lists;
+        }
+        self.revision = reply.revision;
+        Some(changed)
+    }
+}
+
+impl LibraryChanges {
+    fn snapshot() -> Self {
+        Self {
+            tracks: true,
+            playlists: true,
+            reload_queue: true,
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Deserialize, Default)]
 pub struct Queue {
     pub revision: u64,
@@ -323,6 +468,45 @@ impl Engine {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn favorite_edits_update_every_queue_copy_without_reloading_tracks() {
+        let mut catalog = Catalog::default();
+        let mut queue = Queue::default();
+        let decode = |v| serde_json::from_value::<CatalogReply>(v).unwrap();
+        let full = decode(json!({"revision":1, "tracks":[{"id":"a"},{"id":"b"}],
+                                     "station":{}, "playlists":[]}));
+        assert!(catalog.apply(full, &mut queue).unwrap().reload_queue);
+        queue.tracks = vec![catalog.tracks[0].clone(); 2];
+        let star = decode(json!({"base":1, "revision":2,
+                                  "changes":[{"id":"a","favorite":true}]}));
+        let changed = catalog.apply(star, &mut queue).unwrap();
+        assert!(changed.favorites && !changed.tracks && !changed.reload_queue);
+        assert!(queue.tracks.iter().all(|t| t.favorite));
+        assert!(catalog.tracks[0].favorite && !catalog.tracks[1].favorite);
+    }
+
+    #[test]
+    fn catalog_edits_validate_all_rows_before_applying_a_batch() {
+        let mut catalog = Catalog::default();
+        let mut queue = Queue::default();
+        let decode = |v| serde_json::from_value::<CatalogReply>(v).unwrap();
+        let mut batch = json!({"revision":4, "base":0,
+            "changes":[{"start":0,"removed":[],"added":[{"id":"a"},{"id":"b"}]},
+                       {"track":{"id":"b","title":"Updated"}},
+                       {"start":0,"removed":["wrong"],"added":[]},
+                       {"playlists":true}],
+            "playlists":[{"id":"list"}]});
+        assert!(catalog.apply(decode(batch.clone()), &mut queue).is_none());
+        assert!(catalog.tracks.is_empty() && catalog.playlists.is_empty());
+        batch["changes"][2]["removed"] = json!(["a"]);
+        let changed = catalog.apply(decode(batch.clone()), &mut queue).unwrap();
+        assert!(changed.tracks && changed.playlists && changed.reload_queue);
+        assert_eq!(catalog.tracks.len(), 1);
+        assert_eq!(catalog.tracks[0].title, "Updated");
+        assert_eq!(catalog.playlists[0].id, "list");
+        assert!(catalog.apply(decode(batch), &mut queue).is_none());
+    }
 
     #[test]
     fn edit_batches_are_atomic_and_keep_occurrences() {

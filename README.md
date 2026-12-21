@@ -306,9 +306,13 @@ on changes, seeks and every 30 playback ticks. Paused sessions need no polling.
 An older engine already running when you update retains its 750 ms polling
 interval until the next session.
 
-Up Next transfers only changed rows or move indices for ordinary edits. The
-engine keeps up to 32 recent changes while a terminal is attached. A source
-replacement, library refresh or missed history triggers a full snapshot.
+After the first catalog snapshot, starring a song sends its ID and favorite
+status. The terminal updates every copy in Up Next. Small song insertions,
+removals and metadata changes travel as individual edits. Playlist changes
+can refresh playlist data independently of the song catalog. Up Next sends
+only changed rows or move indices for ordinary edits. The engine retains up
+to 32 recent changes per model while a terminal is attached. A large import,
+model replacement or missed history can trigger a fresh snapshot.
 Stale commands cannot modify the new queue. The terminal only requests
 audiobooks when you open their section. Local library browsing requires your
 normal Tracker index and session bus. Radio needs internet and starts on demand.
@@ -544,6 +548,22 @@ For a memory benchmark with your library, run
 RSS, live covers and cached texture bytes before and after 80 queue edits,
 then waits for image loading to finish. It uses temporary settings and does
 not play audio or change music files or playlists.
+
+To measure updates with an isolated, synthetic library, build with
+`./run-local --build-only`, then run each command in a fresh process.
+
+```sh
+/usr/bin/python3 tests/profile_library.py desktop 1500
+/usr/bin/python3 tests/profile_library.py terminal 1500
+```
+
+The desktop case builds the GTK library models and Home view on a display.
+Starring a song edits the Favorites list in place. Starting a song refreshes
+Recently Played and Less Played, reusing existing cards. The terminal case
+measures the Python engine and the encoded catalog reply, excluding the Rust
+client and D-Bus overhead. Both report library setup time, process RSS after
+setup and median CPU time per edit. Setup includes synthetic data generation.
+These figures exclude real Tracker indexing, window presentation and playback.
 
 # Where can I find more?
 

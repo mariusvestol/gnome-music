@@ -173,6 +173,13 @@ def scenario(desktop_first):
             baseline = trace.read_text()
             time.sleep(1.7)
             assert trace.read_text() == baseline, 'unexpected requests while paused'
+            # Star a queued song from a different client. The live terminal
+            # must repaint its row without downloading the queue again.
+            output.clear()
+            call('star', id=ids[4])
+            eventually(lambda: received('★'))
+            requests = trace.read_text()[len(baseline):].splitlines()
+            assert 'catalog' in requests and 'queue' not in requests, requests
             output.clear()
             call('clear', revision=call()['queue'])
             eventually(lambda: received('Queue a song'))
@@ -243,7 +250,13 @@ def scenario(desktop_first):
             assert 'Queue changed' in str(error)
         else:
             raise AssertionError('stale edits must fail')
+        before_star = call('catalog')['revision']
         call('star', id=ids[0])
+        changes = call('catalog', since=before_star)
+        assert 'tracks' not in changes and changes['base'] == before_star
+        assert {'id': ids[0], 'favorite': True} in changes['changes']
+        assert call('catalog', since=changes['revision'])['changes'] == []
+        assert 'tracks' in call('catalog', since=changes['revision'] + 100)
         assert call()['favorite']
         assert call('catalog')['tracks']
         assert call('volume', delta=-.15)['volume'] < .9

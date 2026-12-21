@@ -165,25 +165,40 @@ class CoreSong(GObject.GObject):
         if self._thumbnail != "generic":
             self.props.media.set_thumbnail(self._thumbnail)
 
-    def update(self, media: Grl.Media) -> None:
-        self.props.media = media
-        self.props.album = utils.get_album_title(media)
-        self.props.album_artist = (
-            media.get_album_artist() or media.get_artist() or '')
-        self.props.album_disc_number = media.get_album_disc_number()
-        self.props.artist = media.get_artist() or utils.get_artist_name(media)
-        self.props.duration = media.get_duration()
-        self.props.favorite = media.get_favourite()
-        # The incoming media already holds this value. Reading library
-        # metadata must not write listening history back to Tracker.
-        self.notify('last-played')
-        self.props.play_count = media.get_play_count()
-        self.props.title = utils.get_media_title(media)
-        self.props.track_number = media.get_track_number()
-        self.props.url = media.get_url()
-        self.props.genres = tuple(
-            media.get_genre_nth(i)
-            for i in range(media.length(Grl.METADATA_KEY_GENRE)))
+    def update(self, media: Grl.Media) -> bool:
+        """Apply incoming metadata and report a change to a catalog row."""
+        # Tracker can echo a single star or play-count change as a complete
+        # record. Avoid notifying every genre, album and artist binding.
+        props = self.props
+        previous = props.media
+        first = previous is None
+        props.media = media
+        changed = False
+        genres = tuple(media.get_genre_nth(i)
+                       for i in range(media.length(Grl.METADATA_KEY_GENRE)))
+        for name, value in (
+                ('album', utils.get_album_title(media)),
+                ('album_artist', media.get_album_artist() or media.get_artist() or ''),
+                ('album_disc_number', media.get_album_disc_number()),
+                ('artist', media.get_artist() or utils.get_artist_name(media)),
+                ('duration', media.get_duration()),
+                ('favorite', media.get_favourite()),
+                ('play_count', media.get_play_count()),
+                ('title', utils.get_media_title(media)),
+                ('track_number', media.get_track_number()),
+                ('url', media.get_url()),
+                ('genres', genres)):
+            if first or getattr(props, name) != value:
+                setattr(props, name, value)
+                if name != 'play_count':
+                    changed = True
+        # The same media object may also have been edited in place.
+        if not first:
+            old, new = previous.get_last_played(), media.get_last_played()
+            if (previous is media or bool(old) != bool(new)
+                    or (old and not old.equal(new))):
+                self.notify('last-played')
+        return changed
 
     def bump_play_count(self) -> None:
         if not self._is_tracker:

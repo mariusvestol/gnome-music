@@ -51,7 +51,8 @@ class CoreGrilo(GObject.GObject):
     _theaudiodb_api_key = "195003"
 
     __gsignals__ = {
-        'favorite-changed': (GObject.SignalFlags.RUN_FIRST, None, ())
+        'favorite-changed': (GObject.SignalFlags.RUN_FIRST, None, (str, bool)),
+        'song-updated': (GObject.SignalFlags.RUN_FIRST, None, (object,))
     }
 
     cover_sources = GObject.Property(type=bool, default=False)
@@ -260,7 +261,8 @@ class CoreGrilo(GObject.GObject):
         """
         self._tracker_wrapper.update_tag(media, tag)
         if tag == 'favorite':
-            self.emit('favorite-changed')
+            self.emit('favorite-changed', media.get_source() + media.get_id(),
+                      media.get_favourite())
 
     def search(self, text):
         for wrapper in self._wrappers.values():

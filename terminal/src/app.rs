@@ -176,11 +176,17 @@ impl App {
             && self.state.state == "PLAYING"
             && self.state.kind != "Radio")
             .then(|| self.sampled + Duration::from_secs(1));
-        let library_changed = self.catalog.revision != self.state.library;
-        if library_changed {
-            self.catalog = engine.call(json!({"op":"catalog"}))?;
+        let mut rebuild = force;
+        if self.catalog.revision != self.state.library {
+            let previous = self.catalog.revision;
+            let changes = self.catalog.refresh(engine, &mut self.queue)?;
+            if !changes.reload_queue && self.queue_library == previous {
+                self.queue_library = self.catalog.revision;
+            }
+            rebuild |= changes.tracks
+                || (changes.favorites && self.tab == Tab::Favorites)
+                || (changes.playlists && self.tab == Tab::Playlists);
         }
-        let mut rebuild = force || library_changed;
         match self.tab {
             Tab::Queue
                 if self.queue.revision != self.state.queue

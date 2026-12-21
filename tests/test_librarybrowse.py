@@ -150,6 +150,65 @@ class LibraryBrowseTests(unittest.TestCase):
         self.library = LibraryBrowse(self.app)
         self.assertEqual(list(self.library.recent_albums), [album, other])
 
+    def test_star_changes_only_favorites_and_preserves_source_order(self):
+        last = self.song('Zulu')
+        first = self.song('Alpha')
+        middle = self.song('Beta')
+        self.groups()
+        changed = Mock()
+        for signal in ('changed', 'history-changed'):
+            self.library.connect(signal, changed)
+        for song in (last, first, middle):
+            song.props.favorite = True
+        self.groups()
+        self.assertEqual(list(self.library.favorite_songs), [first, middle, last])
+        middle.props.favorite = False
+        last.props.favorite = False
+        last.props.favorite = True
+        self.groups()
+        self.assertEqual(list(self.library.favorite_songs), [first, last])
+        # A Tracker reply replaces the media instance but repeats its fields.
+        echo = Grl.Media.audio_new()
+        echo.set_source('grl-tracker3-source')
+        echo.set_id(last.props.media.get_id())
+        echo.set_url(last.url)
+        echo.set_title(last.title)
+        echo.set_artist(last.artist)
+        echo.set_album(last.album)
+        echo.set_favourite(True)
+        self.assertFalse(last.update(echo))
+        self.groups()
+        changed.assert_not_called()
+        # A pending star must not reintroduce a song removed in the same burst.
+        middle.props.favorite = True
+        self.songs.remove(2)
+        self.groups()
+        self.assertEqual(list(self.library.favorite_songs), [first, last])
+
+    def test_playback_only_refreshes_history_and_reuses_cards(self):
+        albums = [self.album(title) for title in ('One', 'Two')]
+        for album in albums:
+            album._thumbnail = 'generic'
+        songs = [self.song(title, ['Rock'], album=title) for title in ('One', 'Two')]
+        self.groups()
+        home = HomeView(self.app, self.library)
+        changed = Mock()
+        self.library.connect('changed', changed)
+        for i in range(3):
+            self.app.props.player.props.current_song = songs[i % 2]
+            with patch('gnomemusic.librarybrowse.time.time', return_value=100 + i):
+                self.app.props.player.emit('song-changed', 0)
+            self.groups()
+            if i == 0:
+                original = home._recent.get_first_child()
+            elif i == 1:
+                self.assertIs(home._recent.get_last_child(), original)
+            else:
+                self.assertIs(home._recent.get_first_child(), original)
+        changed.assert_not_called()
+        self.assertEqual(list(self.library.recent_albums), albums)
+        self.assertEqual(home._contents[home._recent], albums)
+
     def test_tracker_history_is_read_without_writing_it_back(self):
         album = self.album()
         song = self.song('One')
@@ -536,6 +595,87 @@ class LibraryBrowseTests(unittest.TestCase):
         self.groups()
         self.assertFalse(page._sections['playlists'].props.visible)
         self.assertTrue(page._empty.props.visible)
+
+
+class LibrarySyncTests(unittest.TestCase):
+    """The terminal can share GTK's sorted models and keep its own revision."""
+
+    song = LibraryBrowseTests.song
+    playlist = LibraryBrowseTests.playlist
+
+    def setUp(self):
+        from gnomemusic.controls import Controls
+        from gnomemusic.coregrilo import CoreGrilo
+        from gnomemusic.player import Player
+        LibraryBrowseTests.setUp(self)
+        grilo = CoreGrilo.__new__(CoreGrilo)
+        GObject.Object.__init__(grilo)
+        grilo._tracker_wrapper = Mock()
+        self.app.props.coregrilo = grilo
+        self.app.props.player = Player(self.app)
+        self.controls = Controls(self.app, Mock())
+
+    def tearDown(self):
+        self.controls.close()
+        self.app.props.player.close()
+        LibraryBrowseTests.tearDown(self)
+
+    def catalog(self, since=None):
+        return self.controls.handle(dict(op='catalog', since=since))
+
+    def test_sorted_insert_remove_and_retag_replay_in_order(self):
+        alpha = self.song('Alpha')
+        zulu = self.song('Zulu')
+        spin(.15)
+        snapshot = self.catalog()
+        middle = self.song('Middle')
+        spin(.15)
+        delta = self.catalog(snapshot['revision'])
+        self.assertNotIn('tracks', delta)
+        rows = snapshot['tracks']
+        for edit in delta['changes']:
+            start = edit['start']
+            end = start + len(edit['removed'])
+            self.assertEqual([r['id'] for r in rows[start:end]], edit['removed'])
+            rows[start:end] = edit['added']
+        self.assertEqual(rows, self.catalog()['tracks'])
+        self.assertEqual([r['id'] for r in rows], [alpha.grlid, middle.grlid, zulu.grlid])
+        middle.props.genres = ('Rock',)
+        self.app.props.coregrilo.emit('song-updated', middle)
+        change = self.catalog(delta['revision'])
+        self.assertEqual(change['changes'][0]['track']['genres'], ['Rock'])
+        self.songs.remove(2)
+        spin(.15)
+        deleted = self.catalog(change['revision'])
+        self.assertEqual(deleted['changes'][0]['removed'], [middle.grlid])
+        self.assertEqual([r['id'] for r in self.catalog()['tracks']], [alpha.grlid, zulu.grlid])
+        with self.assertRaises(ValueError):
+            self.controls.handle(dict(op='star', id=middle.grlid))
+
+    def test_playlist_updates_and_expired_history(self):
+        song = self.song('One')
+        spin(.15)
+        base = self.catalog()['revision']
+        self.playlist('urn:playlist:test')
+        update = self.catalog(base)
+        self.assertNotIn('tracks', update)
+        self.assertEqual(update['playlists'][0]['title'], 'Playlist')
+        for i in range(35):
+            song.props.favorite = not song.props.favorite
+        full = self.catalog(base)
+        self.assertTrue(full['tracks'][0]['favorite'])
+        self.assertNotIn('changes', full)
+        self.assertEqual(self.catalog(full['revision'])['changes'], [])
+
+    def test_star_catches_up_on_pending_queue_insert(self):
+        song = self.song('One')
+        spin(.15)
+        self.catalog()
+        old = self.controls.handle(dict(op='queue'))
+        self.app.props.player.enqueue(song)
+        song.props.favorite = True
+        delta = self.controls.handle(dict(op='queue', since=old['revision']))
+        self.assertTrue(delta['edits'][0]['added'][0]['favorite'])
 
 
 class GenrePlaybackTests(unittest.TestCase):

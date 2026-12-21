@@ -2,6 +2,7 @@
 """Live library groupings; these models never own the playback queue."""
 
 from array import array
+from bisect import bisect_left
 from collections import defaultdict
 from gettext import gettext as _
 from hashlib import blake2b
@@ -53,9 +54,30 @@ class Genre(GObject.Object):
         self.playlists = Gio.ListStore.new(Playlist)
 
 
+class _Watch:
+    """Keep history inputs alongside the existing signal connection."""
+
+    __slots__ = ('song', 'handler', 'rank', 'album', 'url', 'played', 'count')
+
+    def __init__(self, song, handler, rank, album):
+        self.song = song
+        self.handler = handler
+        self.rank = rank
+        self.album = album
+        self.read_history()
+
+    def read_history(self):
+        self.url = self.song.url
+        self.count = self.song.play_count
+        stamp = self.song.last_played
+        self.played = stamp.to_unix() if stamp is not None else 0
+
+
 class LibraryBrowse(GObject.Object):
     __gsignals__ = {
-        'changed': (GObject.SignalFlags.RUN_FIRST, None, ())}
+        'changed': (GObject.SignalFlags.RUN_FIRST, None, ()),
+        'history-changed': (GObject.SignalFlags.RUN_FIRST, None, ()),
+        'favorites-changed': (GObject.SignalFlags.RUN_FIRST, None, ())}
 
     def __init__(self, application):
         super().__init__()
@@ -63,6 +85,10 @@ class LibraryBrowse(GObject.Object):
         self._player = application.props.player
         self._settings = application.props.settings
         self._pending = 0
+        self._rebuild = False
+        self._history_changed = False
+        self._last_url = None
+        self._stars = set()
         self.refreshing = False
         self._watches = {}
         self._history = dict(
@@ -86,10 +112,12 @@ class LibraryBrowse(GObject.Object):
                 model, 'items-changed', self._schedule)))
         self._handlers.append((self._player, connect_weak(
             self._player, 'song-changed', self._song_played)))
-        for key in ('playlist-genres', 'custom-genres',
-                    'favorite-albums', 'favorite-genres'):
+        for key in ('playlist-genres', 'custom-genres'):
             self._handlers.append((self._settings, connect_weak(
                 self._settings, 'changed::' + key, self._schedule)))
+        for key in ('favorite-albums', 'favorite-genres'):
+            self._handlers.append((self._settings, connect_weak(
+                self._settings, 'changed::' + key, self._favorites_changed)))
         self.refresh()
 
     @staticmethod
@@ -155,12 +183,57 @@ class LibraryBrowse(GObject.Object):
                                  ('fransk', 'français'))))]
 
     def _schedule(self, *args):
+        self._rebuild = True
+        self._queue_update()
+
+    def _queue_update(self):
         if not self._pending:
-            self._pending = GLib.timeout_add(100, weak_callback(self.refresh))
+            self._pending = GLib.timeout_add(100, weak_callback(self._flush))
+
+    def _flush(self):
+        self._pending = 0
+        if self._rebuild:
+            return self.refresh()
+        stars, self._stars = self._stars, set()
+        for key in stars:
+            watch = self._watches[key]
+            song = watch.song
+            # Keep the same order as the source even for duplicate titles.
+            items = self.favorite_songs
+            pos = bisect_left(items, watch.rank,
+                              key=lambda s: self._watches[id(s)].rank)
+            present = pos < len(items) and items[pos] is song
+            if song.favorite and not present:
+                items.insert(pos, song)
+            elif present and not song.favorite:
+                items.remove(pos)
+        if self._history_changed:
+            self._history_changed = False
+            self._refresh_history()
+            self.emit('history-changed')
+        return GLib.SOURCE_REMOVE
+
+    def _favorites_changed(self, settings, key):
+        favorites = set(settings.get_strv(key))
+        if key == 'favorite-genres':
+            sync_store(self.favorite_genres, [
+                group for group in self.genres if group.key in favorites])
+        else:
+            sync_store(self.favorite_albums, [
+                album for album in self._core.props.albums_sort
+                if self.album_key(album) in favorites])
+        self.emit('favorites-changed')
 
     def _metadata_changed(self, song, spec):
-        if spec.name in ('genres', 'album', 'album-artist', 'artist',
-                         'last-played', 'play-count', 'media', 'favorite'):
+        if spec.name == 'favorite':
+            self._stars.add(id(song))
+            self._queue_update()
+        elif spec.name in ('last-played', 'play-count', 'url'):
+            self._watches[id(song)].read_history()
+            self._history_changed = True
+            self._queue_update()
+        elif spec.name in ('genres', 'album', 'album-artist', 'artist',
+                           'title', 'track-number', 'album-disc-number'):
             self._schedule()
 
     def _song_played(self, *args):
@@ -168,20 +241,21 @@ class LibraryBrowse(GObject.Object):
         if song is None or not song.props.url:
             return
         self._history = remember_start(self._settings, song.props.url)
-        self._schedule()
+        self._history_changed = True
+        self._queue_update()
 
     def refresh(self):
-        self._pending = 0
+        if self._pending:
+            GLib.source_remove(self._pending)
+            self._pending = 0
+        self._rebuild = self._history_changed = False
+        self._stars.clear()
         self.refreshing = True
         songs = list(self._core.props.songs)
         ids = {id(song) for song in songs}
         for key in set(self._watches) - ids:
-            song, handler = self._watches.pop(key)
-            song.disconnect(handler)
-        for song in songs:
-            if id(song) not in self._watches:
-                self._watches[id(song)] = (song, connect_weak(
-                    song, 'notify', self._metadata_changed))
+            watch = self._watches.pop(key)
+            watch.song.disconnect(watch.handler)
 
         grouped = defaultdict(list)
         labels = genre_labels(self._settings.get_strv('custom-genres'))
@@ -242,13 +316,26 @@ class LibraryBrowse(GObject.Object):
                 album = by_title[title][0]
             return album
 
-        song_albums = {id(song): album_for(song) for song in songs}
+        # Reuse the existing subscription table for ranks and album lookup.
+        for rank, song in enumerate(songs):
+            watch = self._watches.get(id(song))
+            handler = watch.handler if watch else connect_weak(
+                song, 'notify', self._metadata_changed)
+            self._watches[id(song)] = _Watch(song, handler, rank, album_for(song))
+        self._albums = {}
+        for album in albums:
+            identity = '{}\0{}'.format(
+                normalized(album.props.title), normalized(album.props.artist))
+            tie = blake2b(identity.encode(), key=self._discovery_seed,
+                          digest_size=8).digest()
+            self._albums[id(album)] = (album, tie)
         artists = list(self._core.props.artists_sort)
         for group in self.genres:
-            member_albums = {id(song_albums[id(song)]) for song in group.songs
-                             if song_albums.get(id(song)) is not None}
+            member_albums = set()
             artist_names = set()
             for song in group.songs:
+                if id(song) in self._watches:
+                    member_albums.add(id(self._watches[id(song)].album))
                 artist_names.add(normalized(song.props.artist))
                 artist_names.add(normalized(song.props.album_artist))
             sync_store(group.albums, [
@@ -257,6 +344,12 @@ class LibraryBrowse(GObject.Object):
                 a for a in artists if normalized(a.props.artist)
                 in artist_names])
 
+        self._refresh_history()
+        self.refreshing = False
+        self.emit('changed')
+        return GLib.SOURCE_REMOVE
+
+    def _refresh_history(self):
         recent = {}
         totals = defaultdict(int)
         heard = defaultdict(float)
@@ -265,16 +358,21 @@ class LibraryBrowse(GObject.Object):
         listens = array('d')
         starts = array('d')
         now = time.time()
-        for song in songs:
-            album = song_albums[id(song)]
+        current = self._player.props.current_song
+        current_url = current.url if current is not None else None
+        for watch in self._watches.values():
+            album = watch.album
             if album is None:
                 continue
+            # The playback queue may share the Grilo media with a library
+            # song. Its last-played tag can change before Tracker echoes it.
+            if watch.url == self._last_url or watch.url == current_url:
+                watch.read_history()
             key = id(album)
-            played = song.last_played
-            started = self._history.get(song.url, 0)
-            stamp = played.to_unix() if played is not None else 0
-            count = song.play_count
-            confirmed = count > 0 or played is not None
+            started = self._history.get(watch.url, 0)
+            stamp = watch.played
+            count = watch.count
+            confirmed = count > 0 or stamp != 0
             # A quick start/skip is weaker than a registered listen.
             coverage = 1. if confirmed else START_WEIGHT if started else 0.
             totals[key] += 1
@@ -287,6 +385,7 @@ class LibraryBrowse(GObject.Object):
                 starts.append(started)
                 old = recent.get(key, (0, album))
                 recent[key] = (max(latest, old[0]), album)
+        self._last_url = current_url
         recency = defaultdict(float)
         for key, penalty in zip(album_keys, recency_scores(listens, starts, now)):
             recency[key] += penalty
@@ -294,33 +393,28 @@ class LibraryBrowse(GObject.Object):
             recent.values(), key=lambda item: item[0], reverse=True)
         sync_store(self.recent_albums, [album for _, album in ordered[:12]])
 
-        def discovery_rank(album):
-            key = id(album)
-            identity = '{}\0{}'.format(
-                normalized(album.props.title), normalized(album.props.artist))
-            tie = blake2b(identity.encode(), key=self._discovery_seed,
-                          digest_size=8).digest()
+        def discovery_rank(key):
             # Compare coverage and plays per available track so a long album
             # is not penalized just for having more tracks than a single.
             score = album_score(heard[key] / totals[key],
                                 recency[key] / totals[key])
-            return score, plays[key] / totals[key], tie
+            return score, plays[key] / totals[key], self._albums[key][1]
 
         # Use the already loaded song metadata, never open every album's lazy
         # disc model. Albums with no indexed tracks are not candidates yet.
-        sync_store(self.discovery_albums, nsmallest(
-            8, (album for album in albums if totals[id(album)]),
-            key=discovery_rank))
-        self.refreshing = False
-        self.emit('changed')
-        return GLib.SOURCE_REMOVE
+        keys = nsmallest(8, totals, key=discovery_rank)
+        sync_store(self.discovery_albums, [self._albums[key][0] for key in keys])
 
     def close(self):
         if self._pending:
             GLib.source_remove(self._pending)
             self._pending = 0
-        for source, handler in self._handlers + list(self._watches.values()):
+        for source, handler in self._handlers:
             if source.handler_is_connected(handler):
                 source.disconnect(handler)
+        for watch in self._watches.values():
+            watch.song.disconnect(watch.handler)
         self._handlers.clear()
         self._watches.clear()
+        self._albums.clear()
+        self._stars.clear()

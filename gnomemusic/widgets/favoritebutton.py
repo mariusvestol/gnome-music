@@ -17,6 +17,7 @@ class FavoriteButton(Gtk.ToggleButton):
         self._updating = False
         connect_weak(self, 'toggled', self._toggle)
         connect_weak(library, 'changed', self._refresh)
+        connect_weak(library, 'favorites-changed', self._refresh)
         self._refresh()
 
     def _refresh(self, *args):

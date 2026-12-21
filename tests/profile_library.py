@@ -15,13 +15,15 @@ import time
 from types import SimpleNamespace
 
 start = time.perf_counter()
+cpu_start = time.process_time()
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
 os.environ.update(GSETTINGS_BACKEND='memory',
                   GSETTINGS_SCHEMA_DIR=str(root / '.local-build'))
-desktop = sys.argv[1] == 'desktop'
+mode = sys.argv[1] if len(sys.argv) > 1 else 'desktop'
+desktop = mode == 'desktop'
 count = int(sys.argv[2]) if len(sys.argv) > 2 else 1500
-if sys.argv[1] not in ('desktop', 'terminal') or count < 10:
+if mode not in ('desktop', 'terminal') or count < 10:
     raise SystemExit('Expected desktop or terminal and at least ten songs')
 
 import gi
@@ -118,8 +120,9 @@ else:
     controls = Controls(app, lambda *_: None)
     revision, initial = catalog(0)
 settle()
-results = dict(mode=sys.argv[1], songs=count,
+results = dict(mode=mode, songs=count,
                setup_ms=round(1000 * (time.perf_counter() - start), 1),
+               setup_cpu_ms=round(1000 * (time.process_time() - cpu_start), 1),
                rss_kib=rss())
 times = []
 for i in range(8):

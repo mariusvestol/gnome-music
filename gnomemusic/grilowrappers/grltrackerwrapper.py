@@ -512,7 +512,9 @@ class GrlTrackerWrapper(GObject.GObject):
                 self._log.debug(
                     "Adding: {}, {}".format(media_id, song.props.title))
             else:
-                self._hash[media_id].update(media)
+                song = self._hash[media_id]
+                if song.update(media):
+                    self._application.props.coregrilo.emit('song-updated', song)
 
             media_ids.remove(media_id)
 

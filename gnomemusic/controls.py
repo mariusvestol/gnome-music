@@ -48,7 +48,9 @@ class Controls:
         self._lists = {}
         self._library_revision = self._queue_revision = self._book_revision = 1
         self._tracks = {}
-        self._catalog_revision = 0
+        self._track_ids = None
+        self._indexed = False
+        self._changes = deque(maxlen=32)
         self._player = application.props.player
         self._settings = application.props.settings
         self._watch(self._player, 'queue-changed', self._queue_changed)
@@ -80,15 +82,17 @@ class Controls:
         self._app = application
         self._core = application.props.coremodel.props
         self._watch(application.props.coregrilo, 'favorite-changed',
-                    self._library_changed)
+                    self._favorite_changed)
+        self._watch(application.props.coregrilo, 'song-updated',
+                    self._song_updated)
         self._watch(application.props.coregrilo, 'notify::tracker-available',
                     self._invalidate)
         self._watch(self._core.playlist, 'items-changed', self._store_updated)
         self._first = self._queue_first()
         self._store_changed = False
-        for model in (self._core.songs, self._core.playlists):
-            self._watch(model, 'items-changed', self._library_changed)
-        self._library_changed()
+        self._watch(self._core.songs, 'items-changed', self._songs_changed)
+        self._watch(self._core.playlists, 'items-changed', self._playlists_changed)
+        self._reset_catalog()
 
     def close(self):
         self._disconnect(0)
@@ -115,9 +119,56 @@ class Controls:
         self._changed(self._version)
         return GLib.SOURCE_REMOVE
 
-    def _library_changed(self, *args):
+    def _reset_catalog(self):
+        self._indexed = False
+        self._track_ids = None
+        self._tracks.clear()
+        self._changes.clear()
         self._library_revision += 1
         self._invalidate()
+
+    def _record(self, **change):
+        self._changes.append(change)
+        self._library_revision += 1
+        self._invalidate()
+
+    def _favorite_changed(self, source, key, favorite):
+        self._record(id=key, favorite=favorite)
+        # A client may catch up on an earlier enqueue after starring it.
+        for edit in self._edits:
+            for row in edit.get('added', ()):
+                if row['id'] == key:
+                    row['favorite'] = favorite
+
+    def _song_updated(self, source, song):
+        key = song.props.grlid
+        if not song.props.url or self._tracks.get(key) is not song:
+            self._reset_catalog()
+        else:
+            self._record(track=song_row(song))
+
+    def _songs_changed(self, model, start, removed, added):
+        # Large imports, model replacements and ambiguous IDs use a snapshot.
+        ids = self._track_ids
+        if (ids is None or removed + added > 64
+                or len(model) != len(ids) + added - removed):
+            self._reset_catalog()
+            return
+        old = ids[start:start + removed]
+        songs = model[start:start + added]
+        new = {song.props.grlid: song for song in songs if song.props.url}
+        if len(new) != added or any(k in self._tracks and k not in old for k in new):
+            self._reset_catalog()
+            return
+        for key in old:
+            del self._tracks[key]
+        self._tracks.update(new)
+        ids[start:start + removed] = new
+        self._record(start=start, removed=old,
+                     added=[song_row(s) for s in songs])
+
+    def _playlists_changed(self, *args):
+        self._record(playlists=True)
 
     def _queue_first(self):
         return self._player.props.position + 1 if self._player.props.queue_song else 0
@@ -192,17 +243,29 @@ class Controls:
             books=self._book_revision, book_error=self._book_error)
 
     def _index_tracks(self):
-        if self._catalog_revision != self._library_revision:
+        if not self._indexed:
             self._tracks = {s.props.grlid: s for s in self._core.songs if s.props.url}
-            self._catalog_revision = self._library_revision
+            if len(self._tracks) == len(self._core.songs):
+                self._track_ids = list(self._tracks)
+            self._indexed = True
 
-    def _catalog(self):
+    def _catalog(self, since):
         self._index_tracks()
-        return dict(revision=self._library_revision,
-                    tracks=[song_row(s) for s in self._tracks.values()],
-                    playlists=[dict(id=playlist_id(pl), title=pl.props.title or '')
-                               for pl in self._core.playlists],
-                    station=dict(id=NRJ_FRANCE.id, title=NRJ_FRANCE.name))
+        data = dict(revision=self._library_revision)
+        if (type(since) is int and since > 0
+                and 0 <= self._library_revision - since <= len(self._changes)):
+            count = self._library_revision - since
+            changes = list(self._changes)[-count:] if count else []
+            data.update(base=since, changes=changes)
+            if not any('playlists' in change for change in changes):
+                return data
+        else:
+            keys = self._track_ids if self._track_ids is not None else self._tracks
+            data.update(tracks=[song_row(self._tracks[k]) for k in keys],
+                        station=dict(id=NRJ_FRANCE.id, title=NRJ_FRANCE.name))
+        data['playlists'] = [dict(id=playlist_id(pl), title=pl.props.title or '')
+                             for pl in self._core.playlists]
+        return data
 
     def _playlist(self, key):
         pl = next((pl for pl in self._core.playlists if playlist_id(pl) == key), None)
@@ -211,8 +274,8 @@ class Controls:
         model = pl.props.model
         if key not in self._lists:
             self._lists[key] = model
-            self._watch(model, 'items-changed', self._library_changed)
-            self._watch(pl, 'playlist-loaded', self._library_changed)
+            self._watch(model, 'items-changed', self._playlists_changed)
+            self._watch(pl, 'playlist-loaded', self._playlists_changed)
         return [song.props.grlid for song in model]
 
     def _books(self):
@@ -268,7 +331,7 @@ class Controls:
         op = request.get('op')
         key = request.get('id')
         if op == 'catalog':
-            return self._catalog()
+            return self._catalog(request.get('since'))
         if op == 'queue':
             return self._queue(request.get('since'))
         if op == 'playlist':
