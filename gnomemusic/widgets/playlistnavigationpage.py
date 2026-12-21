@@ -23,9 +23,7 @@ class PlaylistNavigationPage(Adw.NavigationPage):
                            Gtk.Orientation.VERTICAL)
         compact.add_setter(self.widget, 'compact', True)
         responsive.add_breakpoint(compact)
-        toolbar = Adw.ToolbarView(content=responsive)
-        toolbar.add_top_bar(Adw.HeaderBar())
-        self.props.child = toolbar
+        self.props.child = responsive
         self.props.current_playlist = playlist
 
     @property

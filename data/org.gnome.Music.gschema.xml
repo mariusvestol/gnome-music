@@ -5,8 +5,14 @@
         <value nick="song" value="1"/>
         <value nick="all" value="2"/>
         <value nick="shuffle" value="3"/>
+        <value nick="shuffle-song" value="4"/>
+        <value nick="shuffle-all" value="5"/>
     </enum>
     <schema path="/org/gnome/Music/" id="org.gnome.Music" gettext-domain="org.gnome.Music">
+        <key type="b" name="show-navigation-sidebar">
+            <default>true</default>
+            <summary>Show the navigation sidebar in wide windows</summary>
+        </key>
         <key type="a{sas}" name="playlist-genres">
             <default>{}</default>
             <summary>Genre labels for playlists</summary>
@@ -88,8 +94,7 @@
         <key enum="org.gnome.Music.RepeatMode" name="repeat">
             <default>'none'</default>
             <summary>Playback repeat mode</summary>
-            <!-- Translators: Don't translate allowed values, just the description in the brackets -->
-            <description>Value identifies whether to repeat or randomize playback through the collection. Allowed values are: “none” (repeat and shuffle are off), “song” (repeat current song), “all” (repeat playlist, no shuffle), “shuffle” (fresh shuffle of the collection, stopping after one pass).</description>
+            <description>Repeat one song, repeat the queue, or stop after one pass. Each option works with shuffle on or off.</description>
         </key>
         <key type="b" name="replaygain">
             <default>false</default>

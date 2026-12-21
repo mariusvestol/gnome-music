@@ -1,11 +1,14 @@
 """Exercise the actual window with no Tracker, music library or network."""
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+# Do not activate network discovery services on the user's desktop.
+os.environ['GRL_PLUGIN_LIST'] = 'grl-local-metadata'
 import test_queue_audio as fixture
 from gi.repository import Gdk, GLib, Gst
 
@@ -76,6 +79,24 @@ def check():
         player.set_position(3)
         assert fixture.spin(3, lambda: player.get_position() >= 2.9)
         assert fixture.spin(1, lambda: view._active == 1)
+        transcript = view.transcript
+        app.activate_action('mini-player', None)
+        mini = app._mini_player
+        assert fixture.spin(1, mini.get_mapped)
+        assert not window.get_mapped()
+        assert view._timer == 0 and view.transcript is None
+        assert mini._transcript is transcript
+        assert mini._speed.get_visible() and not mini._star.get_visible()
+        mini._text_button.set_active(True)
+        assert fixture.spin(1, lambda: mini._subtitle.get_label() == 'Chapter Two')
+        assert mini._passage.get_label() == 'The second passage.'
+        assert player.props.state == Playback.PLAYING
+        mini._key(None, Gdk.KEY_Escape, 0, 0)
+        assert fixture.spin(2, lambda: view.transcript and panel._model)
+        assert mini._transcript is None and mini._progress_handler is None
+        assert not mini.get_visible() and mini.get_application() is None
+        assert app.get_windows() == [window]
+        assert player.props.state == Playback.PLAYING
         assert panel._model.get_n_items() == 4
         assert fixture.spin(1, lambda: panel._active == 2 and 2 in panel._rows)
         assert panel._rows[0].props.label == 'PART ONE'
@@ -98,7 +119,8 @@ def check():
         window._on_key_press(None, Gdk.KEY_f, 0, Gdk.ModifierType.CONTROL_MASK)
         assert not window._search.props.search_mode_active
         window.set_default_size(390, 650)
-        assert fixture.spin(2, lambda: window._compact_navigation.props.visible)
+        assert fixture.spin(2, lambda: window._headerbar.pill.props.child_revealed)
+        assert not window._library_split.props.show_sidebar
         assert fixture.spin(2, lambda: view.get_width() <= 390), view.get_width()
         assert window._queue_split.props.collapsed
         if not window._queue_split.props.show_sidebar:
@@ -132,12 +154,20 @@ def check():
         view.open_book(book)
         assert panel._empty.props.title == 'No Chapters'
         assert panel._model is None
+        app.activate_action('mini-player', None)
+        assert fixture.spin(1, mini.get_mapped)
+        assert not mini._text_button.get_visible()
+        assert not mini._passage.get_visible()
+        assert mini._job is None
         assert not fixture.CALLBACK_ERRORS, fixture.CALLBACK_ERRORS
     except Exception:
         import traceback
         errors.append(traceback.format_exc())
     finally:
-        window.close()
+        if app._mini_active():
+            app._mini_player.close()
+        else:
+            window.close()
     return GLib.SOURCE_REMOVE
 
 

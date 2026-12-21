@@ -13,6 +13,8 @@ from gnomemusic.coresong import CoreSong
 from gnomemusic.coredisc import CoreDisc
 from gnomemusic.views.homeview import HomeView
 from gnomemusic.widgets.albumwidget import AlbumWidget
+from gnomemusic.widgets.headerbar import HeaderBar
+from gnomemusic.widgets.navigation import NavigationSidebar
 from gnomemusic.librarybrowse import LibraryBrowse
 from gnomemusic.playlistart import (
     BUILTIN_COVERS, PlaylistCover, cover_uri, import_cover, set_cover)
@@ -43,6 +45,37 @@ class LibraryFeaturesTests(unittest.TestCase):
         fixture.LibraryBrowseTests.tearDown(self)
         self.cover_path.stop()
         self.temp.cleanup()
+
+    def test_sidebar_and_pill_share_destinations_and_live_playlist_rows(self):
+        visits = []
+        sidebar = NavigationSidebar(self.app, visits.append, Mock())
+        header = HeaderBar(visits.append, Mock(), Mock())
+        first = self.playlist('urn:playlist:one', 'First')
+        row = sidebar._playlists.get_row_at_index(0)
+        self.assertIs(row.key, first)
+        self.assertIsNone(first._model)
+        first._title = 'Renamed'
+        first.notify('title')
+        self.assertEqual(row.get_child().get_last_child().get_label(), 'Renamed')
+        sidebar._playlists.emit('row-activated', row)
+        header._buttons['home'].emit('clicked')
+        self.assertEqual(visits, [first, 'home'])
+        sidebar.select(first)
+        self.assertTrue(row.has_css_class('current'))
+        sidebar.select('home')
+        self.assertFalse(row.has_css_class('current'))
+        self.assertTrue(sidebar._rows['home'].has_css_class('current'))
+        self.assertEqual(list(header._buttons),
+                         ['home', 'audiobooks', 'radio', 'search'])
+        self.assertIn('favorite-songs', sidebar._rows)
+        header.select('favorite-songs', False)
+        self.assertFalse(any(button.has_css_class('current')
+                             for button in header._buttons.values()))
+        header.select('audiobooks', False)
+        self.assertTrue(header._buttons['audiobooks'].has_css_class('current'))
+        self.assertIsNone(first._model)
+        self.core.props.playlists.remove_all()
+        self.assertIsNone(sidebar._playlists.get_row_at_index(0))
 
     def test_home_waits_for_sorted_models_when_playlists_are_added(self):
         view = HomeView(self.app, self.library)

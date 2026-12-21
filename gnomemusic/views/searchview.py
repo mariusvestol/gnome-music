@@ -169,6 +169,9 @@ class SearchView(Adw.NavigationPage):
         connect_weak(self._search, 'notify::query', self._refresh_genres)
         connect_weak(self._library, 'changed', self._refresh_genres)
 
+    def focus_entry(self):
+        self._search_headerbar.focus_entry()
+
     def _refresh_genres(self, *args):
         sync_store(self._genre_model, self._library.matching_genres(
             self._search.props.query))

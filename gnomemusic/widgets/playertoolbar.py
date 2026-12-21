@@ -23,7 +23,7 @@
 # delete this exception statement from your version.
 
 from gettext import gettext as _
-from gi.repository import Gio, GLib, GObject, Gtk
+from gi.repository import Adw, GObject, Gtk
 
 from gnomemusic.coverpaintable import CoverPaintable
 from gnomemusic.gstplayer import Playback
@@ -37,7 +37,7 @@ import gnomemusic.utils as utils
 
 
 @Gtk.Template(resource_path='/org/gnome/Music/ui/PlayerToolbar.ui')
-class PlayerToolbar(Gtk.ActionBar):
+class PlayerToolbar(Adw.Bin):
     """Main Player widget object
 
     Contains the ui of playing a song with Music.
@@ -45,7 +45,11 @@ class PlayerToolbar(Gtk.ActionBar):
 
     __gtype_name__ = 'PlayerToolbar'
 
+    _layout = Gtk.Template.Child()
+    _row = Gtk.Template.Child()
+    _revealer = Gtk.Template.Child()
     _artist_label = Gtk.Template.Child()
+    _cover_button = Gtk.Template.Child()
     _cover_image = Gtk.Template.Child()
     _duration_label = Gtk.Template.Child()
     _next_button = Gtk.Template.Child()
@@ -54,50 +58,86 @@ class PlayerToolbar(Gtk.ActionBar):
     _prev_button = Gtk.Template.Child()
     _progress_scale = Gtk.Template.Child()
     _progress_time_label = Gtk.Template.Child()
-    _repeat_menu_button = Gtk.Template.Child()
-    _repeat_image = Gtk.Template.Child()
+    _repeat_button = Gtk.Template.Child()
+    _shuffle_button = Gtk.Template.Child()
     _song_info_box = Gtk.Template.Child()
     _title_label = Gtk.Template.Child()
     _queue_button = Gtk.Template.Child()
+    _metadata = Gtk.Template.Child()
+    _mini_button = Gtk.Template.Child()
+    buttons = Gtk.Template.Child()
     scale_and_timer = Gtk.Template.Child()
     _menu_box = Gtk.Template.Child()
+    _actions_area = Gtk.Template.Child()
+
+    revealed = GObject.Property(type=bool, default=False)
+
+    @GObject.Property(type=bool, default=False)
+    def compact(self):
+        return self._song_info_box.get_parent() == self._layout
+
+    @compact.setter
+    def compact(self, value):
+        if self.props.compact == value:
+            return
+        # Keep one seek scale, even when switching to a two-line player.
+        self._song_info_box.get_parent().remove(self._song_info_box)
+        if value:
+            self._sides.set_mode(Gtk.SizeGroupMode.NONE)
+            self._layout.prepend(self._song_info_box)
+            self._layout.add_css_class('compact')
+        else:
+            self._sides.set_mode(Gtk.SizeGroupMode.HORIZONTAL)
+            self._row.prepend(self._song_info_box)
+            self._layout.remove_css_class('compact')
 
     def __init__(self):
         super().__init__()
 
+        # Equal side widths keep the transport centered even for long titles.
+        self._sides = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+        self._sides.add_widget(self._song_info_box)
+        self._sides.add_widget(self._actions_area)
+
+        self.bind_property('revealed', self._revealer, 'reveal-child',
+                           GObject.BindingFlags.SYNC_CREATE)
         self._player = None
 
         self._cover_image.set_size_request(
-            ArtSize.SMALL.width, ArtSize.SMALL.height)
+            ArtSize.PLAYER.width, ArtSize.PLAYER.height)
         CoverPaintable.new_for_image(
-            self._cover_image, ArtSize.SMALL, DefaultIconType.ALBUM)
+            self._cover_image, ArtSize.PLAYER, DefaultIconType.ALBUM)
         self._cover_paintable = self._cover_image.props.paintable
         self._book_cover = None
         self._radio_cover = None
 
         self._tooltip = TwoLineTip()
 
-        repeat_menu = Gio.Menu.new()
-        for mode in RepeatMode:
-            item = Gio.MenuItem.new()
-            item.set_label(mode.label)
-            item.set_action_and_target_value(
-                "playertoolbar.repeat", GLib.Variant("s", str(mode.value)))
-            repeat_menu.append_item(item)
-
-        self._repeat_menu_button.props.menu_model = repeat_menu
-        self._repeat_action: Gio.SimpleAction = Gio.SimpleAction.new_stateful(
-            "repeat", GLib.VariantType.new("s"), GLib.Variant("s", ""))
-
-        action_group = Gio.SimpleActionGroup()
-        action_group.add_action(self._repeat_action)
-        self.insert_action_group("playertoolbar", action_group)
-
     def setup_song_controls(self, application):
         self._song_controls = CurrentSongControls(
-            application, Gtk.PositionType.TOP)
-        self._song_info_box.append(self._song_controls)
+            application, Gtk.PositionType.TOP, menu_first=True)
+        self._menu_box.prepend(self._song_controls)
         self._song_controls.add_context_menu(self._song_info_box)
+        self._song_controls.bind_property(
+            'visible', self._cover_button, 'sensitive',
+            GObject.BindingFlags.SYNC_CREATE)
+        self._cover_button.set_cursor_from_name('pointer')
+        self._cover_button.connect('clicked', self._on_cover_clicked, application)
+
+    def _on_cover_clicked(self, button, application):
+        song = self._player.props.current_song
+        if song is not None:
+            application.props.window.show_album(song)
+
+    def move_progress_scale(self, destination=None):
+        """Keep one seek handler and playback clock across both windows."""
+        scale = self._progress_scale
+        scale.get_parent().remove(scale)
+        if destination is None:
+            self.scale_and_timer.insert_child_after(
+                scale, self._progress_time_label)
+        else:
+            destination.append(scale)
 
     # FIXME: This is a workaround for not being able to pass the player
     # object via init when using Gtk.Builder.
@@ -124,7 +164,8 @@ class PlayerToolbar(Gtk.ActionBar):
         self._player = player
         self._progress_scale.props.player = self._player
         self._volume_control = VolumeControl(player)
-        self._menu_box.prepend(self._volume_control)
+        self._volume_control.props.visible_child_name = 'compact'
+        self._menu_box.insert_child_after(self._volume_control, self._mini_button)
         from gnomemusic.widgets.audiobookspeed import AudiobookSpeed
         self._book_speed = AudiobookSpeed(player)
         self._menu_box.prepend(self._book_speed)
@@ -142,18 +183,11 @@ class PlayerToolbar(Gtk.ActionBar):
         self._player.connect(
             'queue-changed', lambda *args: self._sync_prev_next())
 
-        repeat_mode = self._player.props.repeat_mode
-        self._repeat_action.set_state(
-            GLib.Variant("s", str(repeat_mode.value)))
-        self._repeat_action.connect("activate", self._repeat_menu_changed)
-
-        self._sync_repeat_image()
-
-    def _repeat_menu_changed(
-            self, action: Gio.SimpleAction, new_state: GLib.Variant) -> None:
-        self._repeat_action.set_state(new_state)
-        new_mode = new_state.get_string()
-        self._player.props.repeat_mode = RepeatMode(int(new_mode))
+        self._shuffle_button.connect(
+            'clicked', lambda *_: player.toggle_shuffle())
+        self._repeat_button.connect(
+            'clicked', lambda *_: player.cycle_repeat())
+        self._on_repeat_mode_changed()
 
     @Gtk.Template.Callback()
     def _on_progress_value_changed(self, progress_scale):
@@ -177,41 +211,37 @@ class PlayerToolbar(Gtk.ActionBar):
     def _on_next_button_clicked(self, button):
         self._player.next()
 
-    def _on_repeat_mode_changed(self, klass, param):
-        self._sync_repeat_image()
-        self._sync_repeat_action()
+    def _on_repeat_mode_changed(self, *args):
+        mode = self._player.props.repeat_mode
+        self._shuffle_button.props.active = mode.shuffled
+        self._shuffle_button.props.tooltip_text = (
+            _('Turn Off Shuffle') if mode.shuffled else _('Shuffle'))
+        self._repeat_button.props.active = mode.loop != RepeatMode.NONE
+        self._repeat_button.props.icon_name = (
+            'music-repeat-song-symbolic'
+            if mode.loop == RepeatMode.SONG else 'music-repeat-symbolic')
+        self._repeat_button.props.tooltip_text = {
+            RepeatMode.NONE: _('Repeat All'),
+            RepeatMode.ALL: _('Repeat Song'),
+            RepeatMode.SONG: _('Turn Off Repeat')}[mode.loop]
         self._sync_prev_next()
-
-    def _sync_repeat_image(self) -> None:
-        self._repeat_image.set_from_icon_name(
-            self._player.props.repeat_mode.icon)
-
-    def _sync_repeat_action(self) -> None:
-        new_state = self._player.props.repeat_mode.value
-        self._repeat_action.set_state(
-            GLib.Variant("s", str(new_state)))
 
     def _sync_playing(self, player, state):
         self._sync_prev_next()
-        if (self._player.props.state == Playback.STOPPED
-                and not self._player.props.radio_mode
-                and self._player.props.audiobook is None
-                and not self._player.props.has_next
-                and not self._player.props.has_previous):
-            self.props.revealed = False
-            return
-
-        self.props.revealed = True
+        self.props.revealed = (
+            player.props.state != Playback.STOPPED
+            or player.props.radio_mode or player.props.audiobook is not None
+            or player.props.has_next or player.props.has_previous)
 
         if (self._player.props.radio_mode
                 and self._player.props.state != Playback.STOPPED):
             icon_name = 'media-playback-stop-symbolic'
             tooltip = _('Stop')
         elif self._player.props.state == Playback.PLAYING:
-            icon_name = "media-playback-pause-symbolic"
+            icon_name = "music-pause-symbolic"
             tooltip = _("Pause")
         else:
-            icon_name = "media-playback-start-symbolic"
+            icon_name = "music-play-symbolic"
             tooltip = _("Play")
 
         if self._play_pause_image.props.icon_name != icon_name:
@@ -223,6 +253,10 @@ class PlayerToolbar(Gtk.ActionBar):
         self._next_button.props.sensitive = self._player.props.has_next
         self._prev_button.props.sensitive = self._player.props.has_previous
         book = self._player.props.audiobook is not None
+        self._prev_button.props.icon_name = (
+            'music-back15-symbolic' if book else 'music-previous-symbolic')
+        self._next_button.props.icon_name = (
+            'music-forward15-symbolic' if book else 'music-next-symbolic')
         self._next_button.props.tooltip_text = (
             _('Forward 15 Seconds') if book else _('Next'))
         self._prev_button.props.tooltip_text = (
@@ -241,8 +275,11 @@ class PlayerToolbar(Gtk.ActionBar):
         if book is None and self._book_cover is not None:
             self._book_cover.set_book(None)
         self.scale_and_timer.props.visible = not radio
-        self._repeat_menu_button.props.visible = not radio and book is None
-        self._repeat_action.set_enabled(not radio and book is None)
+        self._metadata.props.orientation = (
+            Gtk.Orientation.VERTICAL if radio else Gtk.Orientation.HORIZONTAL)
+        self._metadata.props.spacing = 1 if radio else 7
+        self._repeat_button.props.visible = not radio and book is None
+        self._shuffle_button.props.visible = not radio and book is None
         self._play_button.props.sensitive = (
             radio or book is not None or coresong is not None)
         self._sync_prev_next()
@@ -253,7 +290,8 @@ class PlayerToolbar(Gtk.ActionBar):
             self._cover_paintable.props.coreobject = None
             if self._book_cover is None:
                 from gnomemusic.audiobookart import BookCover
-                self._book_cover = BookCover(self._cover_image)
+                self._book_cover = BookCover(
+                    self._cover_image, ArtSize.PLAYER.width)
             self._book_cover.set_book(book)
             self._update_book_status()
             return
@@ -309,7 +347,8 @@ class PlayerToolbar(Gtk.ActionBar):
             self._tooltip.props.subtitle = subtitle
             if self._radio_cover is None:
                 from gnomemusic.radiocover import RadioCover
-                self._radio_cover = RadioCover(self._cover_image, self._player)
+                self._radio_cover = RadioCover(
+                    self._cover_image, self._player, ArtSize.PLAYER)
             self._radio_cover.set_station(self._player.props.radio_station)
 
     @Gtk.Template.Callback()

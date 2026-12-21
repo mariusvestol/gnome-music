@@ -53,9 +53,9 @@ class SearchHeaderBar(Adw.Bin):
         self._entry.props.visible = True
         self._entry.props.hexpand = True
         self._entry.props.search_delay = 250
-        self._search_header_bar.props.title_widget = Adw.Clamp(
+        self._search_header_bar.prepend(Adw.Clamp(
             child=self._entry, maximum_size=560, tightening_threshold=420,
-            hexpand=True)
+            hexpand=True))
 
         self.bind_property(
             "search-mode-active", self._search_button, "active",
@@ -85,7 +85,10 @@ class SearchHeaderBar(Adw.Bin):
 
     def _on_search_mode_changed(self, klass, data):
         if self.props.search_mode_active:
-            self._entry.grab_focus()
+            self.focus_entry()
+
+    def focus_entry(self):
+        self._entry.grab_focus()
 
     def _search_state_changed(self, klass, data):
         search_state = self.props.search_state

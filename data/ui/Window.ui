@@ -2,8 +2,8 @@
 <interface>
   <requires lib="gtk" version="4.0"/>
   <template class="Window" parent="AdwApplicationWindow">
-    <property name="default-height">500</property>
-    <property name="default-width">300</property>
+    <property name="default-height">720</property>
+    <property name="default-width">1100</property>
     <child>
       <object class="GtkEventControllerKey">
         <property name="propagation-phase">1</property>
@@ -11,60 +11,77 @@
       </object>
     </child>
     <child>
-      <object class="AdwToolbarView">
-        <property name="top-bar-style">raised</property>
-        <property name="bottom-bar-style">raised</property>
-        <child>
-          <object class="AdwToastOverlay" id="_toast_overlay">
+      <object class="AdwOverlaySplitView" id="_library_split">
+        <property name="min-sidebar-width">210</property>
+        <property name="max-sidebar-width">228</property>
+        <property name="sidebar-width-fraction">0.2</property>
+        <property name="pin-sidebar">true</property>
+        <property name="show-sidebar">true</property>
+        <property name="content">
+          <object class="AdwBreakpointBin" id="_content_bin">
+            <property name="width-request">320</property>
+            <property name="height-request">260</property>
             <child>
-              <object class="AdwOverlaySplitView" id="_queue_split">
-                <property name="sidebar-position">end</property>
-                <property name="show-sidebar">false</property>
-                <property name="min-sidebar-width">300</property>
-                <property name="max-sidebar-width">360</property>
+              <object class="AdwToolbarView" id="_player_view">
+                <style><class name="player-view"/></style>
                 <property name="content">
-              <object class="AdwNavigationView" id="_navigation_view">
-                <child>
-                  <object class="AdwNavigationPage" id="_main_navigation_page">
-                    <property name="tag">mainview</property>
-                    <property name="title">Main View</property>
-                    <property name="child">
-                      <object class="AdwToolbarView" id="_main_toolbar_view">
-                        <property name="top-bar-style">raised</property>
+                  <object class="AdwToastOverlay" id="_toast_overlay">
+                    <child>
+                      <object class="AdwOverlaySplitView" id="_queue_split">
+                        <property name="sidebar-position">end</property>
+                        <property name="show-sidebar">false</property>
+                        <property name="min-sidebar-width">300</property>
+                        <property name="max-sidebar-width">360</property>
                         <property name="content">
-                          <object class="GtkOverlay" id="_overlay">
-                            <property name="vexpand">true</property>
-                            <child>
-                              <object class="AdwViewStack" id="_stack">
-                                <property name="focusable">false</property>
-                                <property name="hhomogeneous">false</property>
-                                <property name="vhomogeneous">false</property>
+                          <object class="AdwToolbarView" id="_main_toolbar_view">
+                            <property name="content">
+                              <object class="AdwNavigationView" id="_navigation_view">
+                                <child>
+                                  <object class="AdwNavigationPage" id="_main_navigation_page">
+                                    <property name="tag">mainview</property>
+                                    <property name="title" translatable="yes">Music</property>
+                                    <property name="child">
+                                      <object class="GtkOverlay" id="_overlay">
+                                        <property name="vexpand">true</property>
+                                        <child>
+                                          <object class="AdwViewStack" id="_stack">
+                                            <property name="focusable">false</property>
+                                            <property name="hhomogeneous">false</property>
+                                            <property name="vhomogeneous">false</property>
+                                          </object>
+                                        </child>
+                                        <child type="overlay">
+                                          <object class="GtkProgressBar" id="_loading_progress">
+                                            <property name="valign">start</property>
+                                            <property name="visible">false</property>
+                                            <style><class name="osd"/></style>
+                                          </object>
+                                        </child>
+                                      </object>
+                                    </property>
+                                  </object>
+                                </child>
                               </object>
-                            </child>
-                            <child type="overlay">
-                              <object class="GtkProgressBar" id="_loading_progress">
-                                <property name="valign">1</property>
-                                <property name="visible">false</property>
-                                <style>
-                                  <class name="osd"/>
-                                </style>
-                              </object>
-                            </child>
+                            </property>
                           </object>
                         </property>
                       </object>
-                    </property>
+                    </child>
+                  </object>
+                </property>
+                <child type="bottom">
+                  <object class="AdwClamp">
+                    <property name="maximum-size">1060</property>
+                    <property name="tightening-threshold">860</property>
+                    <child>
+                      <object class="PlayerToolbar" id="_player_toolbar"/>
+                    </child>
                   </object>
                 </child>
               </object>
-                </property>
-              </object>
             </child>
           </object>
-        </child>
-        <child type="bottom">
-          <object class="PlayerToolbar" id="_player_toolbar"></object>
-        </child>
+        </property>
       </object>
     </child>
   </template>

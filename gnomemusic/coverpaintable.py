@@ -93,6 +93,10 @@ class CoverPaintable(GObject.GObject, Gdk.Paintable):
     def do_snapshot(self, snapshot: Gtk.Snapshot, w: int, h: int) -> None:
         if self._icon_type == DefaultIconType.ARTIST:
             radius = 90.0
+        elif self._art_size == ArtSize.SIDEBAR:
+            radius = 3.5
+        elif self._art_size in (ArtSize.PLAYER, ArtSize.XSMALL):
+            radius = 6.0
         elif self._art_size == ArtSize.SMALL:
             radius = 4.5
         else:
@@ -117,10 +121,12 @@ class CoverPaintable(GObject.GObject, Gdk.Paintable):
             snapshot.append_scaled_texture(
                 self._texture, Gsk.ScalingFilter.TRILINEAR, rect)
         else:
-            i_s = 1 / 3  # Icon scale
+            sidebar = self._art_size == ArtSize.SIDEBAR
+            i_s = .65 if sidebar else 1 / 3
             widget = self._widget()
             icon_pt = self._icon_theme.lookup_icon(
-                self._icon_type.value, None, w * i_s,
+                'music-nav-songs-symbolic' if sidebar else self._icon_type.value,
+                None, w * i_s,
                 widget.props.scale_factor if widget is not None else 1, 0, 0)
 
             bg_color = Gdk.RGBA()
@@ -128,16 +134,21 @@ class CoverPaintable(GObject.GObject, Gdk.Paintable):
             if self._style_manager.props.dark:
                 bg_color.parse("rgba(30%, 30%, 30%, 1)")
 
+            if sidebar:
+                bg_color.parse('#838b9c')
             snapshot.append_color(bg_color, Graphene.Rect().init(0, 0, w, h))
             snapshot.translate(
                 Graphene.Point().init(
                     (w / 2) - (w * (i_s / 2)), (h / 2) - (h * (i_s / 2))))
             snapshot.push_opacity(0.7)
-            if (self._icon_type == DefaultIconType.RADIO
+            if ((sidebar or self._icon_type == DefaultIconType.RADIO)
                     and widget is not None
                     and isinstance(icon_pt, Gtk.SymbolicPaintable)):
+                fg_color = widget.get_color()
+                if sidebar:
+                    fg_color.parse('#ffffff')
                 icon_pt.snapshot_symbolic(
-                    snapshot, w * i_s, h * i_s, [widget.get_color()])
+                    snapshot, w * i_s, h * i_s, [fg_color])
             else:
                 icon_pt.snapshot(snapshot, w * i_s, h * i_s)
             snapshot.pop()

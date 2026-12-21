@@ -131,6 +131,74 @@ class QueueAudioTests(unittest.TestCase):
         return (CurrentSongControls(self.app, Gtk.PositionType.TOP),
                 CurrentSongControls(self.app))
 
+    def test_player_cover_opens_current_album_without_changing_playback(self):
+        from gnomemusic.widgets.playertoolbar import PlayerToolbar
+        self.app.props.player = self.player
+        self.app.props.window = SimpleNamespace(show_album=Mock())
+        bar = PlayerToolbar()
+        bar.props.player = self.player
+        bar.setup_song_controls(self.app)
+        self.assertFalse(bar._cover_button.get_sensitive())
+        for song in self.songs:
+            song.props.thumbnail = 'generic'
+        before = [id(song) for song in self.player.queue_songs()]
+        self.start()
+        for position in (0, 1):
+            if position:
+                bar.props.compact = True
+                self.player.play_queue_position(position)
+                self.assertTrue(spin(2, lambda: self.player.props.playing))
+                self.player.pause()
+                self.assertTrue(spin(2, lambda:
+                    self.player.props.state == Playback.PAUSED))
+            state = self.player.props.state
+            self.assertTrue(bar._cover_button.get_sensitive())
+            bar._cover_button.emit('clicked')
+            self.app.props.window.show_album.assert_called_once_with(
+                self.songs[position])
+            self.app.props.window.show_album.reset_mock()
+            self.assertEqual(self.player.props.position, position)
+            self.assertEqual(self.player.props.state, state)
+            self.assertEqual([id(song) for song in self.player.queue_songs()], before)
+
+    def test_player_toolbar_keeps_controls_centered_with_long_titles(self):
+        from gnomemusic.widgets.playertoolbar import PlayerToolbar
+        self.app.props.player = self.player
+        self.app.props.window = SimpleNamespace(show_album=Mock(), show_toast=Mock())
+        bar = PlayerToolbar()
+        bar.props.player = self.player
+        bar.setup_song_controls(self.app)
+        host = Gtk.Window(child=bar, default_width=850)
+        try:
+            self.app.props.coremodel.props.playlist.remove_all()
+            queued = self.player.enqueue(self._tracked_song(0))
+            queued.props.thumbnail = 'generic'
+            self.start()
+            bar._title_label.set_label('Long title ' * 40)
+            bar._artist_label.set_label('Artist name ' * 40)
+            host.present()
+            self.assertTrue(spin(1, lambda: bar._revealer.get_child_revealed()))
+            actions = bar._menu_box
+            self.assertEqual(bar._mini_button.get_action_name(), 'app.mini-player')
+            self.assertEqual(bar._mini_button.get_next_sibling(), bar._volume_control)
+            self.assertEqual(actions.get_last_child(), bar._queue_button)
+            self.assertEqual(bar._song_controls.get_last_child(),
+                             bar._song_controls._star)
+            for compact in (False, True, False):
+                bar.props.compact = compact
+                spin(.08)
+                self.assertEqual(bar._song_info_box.get_parent(),
+                                 bar._layout if compact else bar._row)
+                transport = bar.buttons.compute_bounds(bar._row)[1]
+                menu = actions.compute_bounds(bar._row)[1]
+                self.assertLessEqual(transport.get_x() + transport.get_width(),
+                                     menu.get_x())
+                if not compact:
+                    center = transport.get_x() + transport.get_width() / 2
+                    self.assertAlmostEqual(center, bar._row.get_width() / 2, delta=1)
+        finally:
+            host.destroy()
+
     def test_current_song_star_syncs_copies_and_follows_song_changes(self):
         first, second = self._tracked_song(0), self._tracked_song(1)
         self.app.props.coremodel.props.playlist.remove_all()
@@ -421,6 +489,42 @@ class QueueAudioTests(unittest.TestCase):
         self.assertEqual(len(set(orders)), 5)
         self.assertEqual([s.props.title for s in source],
                          [f'Track {i:02}' for i in range(33)])
+
+    def test_loop_buttons_and_mpris_preserve_shuffle_and_manual_order(self):
+        from gnomemusic.mpris import MPRIS
+        from gnomemusic.widgets.playertoolbar import PlayerToolbar
+        for song in self.songs:
+            song.props.thumbnail = 'generic'
+        bar = PlayerToolbar()
+        bar.props.player = self.player
+        self.start()
+        manual = self.player.enqueue(self.songs[2])
+        bar._shuffle_button.emit('clicked')
+        self.assertTrue(bar._shuffle_button.props.active)
+        order = self.player.queue_songs()
+        self.assertIs(order[1], manual)
+        mpris = MPRIS.__new__(MPRIS)
+        mpris._player = self.player
+        iface = MPRIS.MEDIA_PLAYER2_PLAYER_IFACE
+        for loop, name in [(RepeatMode.ALL, 'Playlist'),
+                           (RepeatMode.SONG, 'Track'), (RepeatMode.NONE, 'None')]:
+            bar._repeat_button.emit('clicked')
+            self.assertTrue(self.player.props.repeat_mode.shuffled)
+            self.assertEqual(self.player.props.repeat_mode.loop, loop)
+            self.assertEqual(self.player._playlist.props.repeat_mode, loop)
+            self.assertEqual(bar._repeat_button.props.active, loop != RepeatMode.NONE)
+            self.assertEqual(mpris._get_loop_status(), name)
+            self.assertEqual(self.player.queue_songs(), order)
+            self.assertEqual(self.player.manual_queue_songs(), [manual])
+            expected = order[0] if loop == RepeatMode.SONG else manual
+            self.assertIs(self.player._playlist.get_next(), expected)
+        mpris._set(iface, 'LoopStatus', 'Playlist')
+        self.assertEqual(self.player.props.repeat_mode, RepeatMode.SHUFFLE_ALL)
+        mpris._set(iface, 'Shuffle', False)
+        self.assertEqual(self.player.props.repeat_mode, RepeatMode.ALL)
+        self.assertFalse(bar._shuffle_button.props.active)
+        self.assertIs(self.player.queue_songs()[1], manual)
+        self.assertEqual(self.app.props.settings.get_enum('repeat'), RepeatMode.ALL.value)
 
     def test_shuffle_play_without_selection_starts_at_front_of_complete_mix(self):
         core, source = self._shuffle_library()

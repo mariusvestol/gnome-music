@@ -9,7 +9,6 @@ import typing
 from gettext import gettext as _
 from gi.repository import Adw, GLib, GObject, Gtk, Tracker
 
-from gnomemusic.widgets.headerbar import HeaderBar
 if typing.TYPE_CHECKING:
     from gnomemusic.application import Application
 
@@ -72,9 +71,6 @@ class StatusNavigationPage(Adw.NavigationPage):
         href_text = "<a href='{}'>{}</a>".format(
             music_folder, _("Music Folder"))
 
-        self._headerbar = HeaderBar(application)
-        self._headerbar.props.state = HeaderBar.State.EMPTY
-        self._toolbar.add_top_bar(self._headerbar)
 
         # TRANSLATORS: This is a label to display a link to open user's music
         # folder. {} will be replaced with the translated text 'Music folder'
@@ -118,8 +114,6 @@ class StatusNavigationPage(Adw.NavigationPage):
             self._set_no_tracker_state()
         elif self._state == StatusNavigationPage.State.TRACKER_OUTDATED:
             self._set_tracker_outdated_state()
-
-        self._headerbar.props.state = HeaderBar.State.EMPTY
 
     def _set_empty_state(self) -> None:
         self._adw_clamp.props.visible = False

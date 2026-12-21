@@ -19,16 +19,12 @@ class VolumeControl(Gtk.Stack):
         self._scales = []
 
         self.add_named(self._controls(), 'inline')
-        contents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
-                           margin_top=12, margin_bottom=12,
-                           margin_start=12, margin_end=12)
-        contents.append(Gtk.Label(label=_('Music Volume'), xalign=0,
-                                  css_classes=['heading']))
-        contents.append(self._controls())
         self._menu = Gtk.MenuButton(
             css_classes=['flat'], direction=Gtk.ArrowType.UP,
-            popover=Gtk.Popover(
-                child=contents, position=Gtk.PositionType.TOP))
+            popover=Gtk.Popover(child=self._controls(vertical=True),
+                                position=Gtk.PositionType.TOP, has_arrow=False))
+        self._menu.update_property(
+            [Gtk.AccessibleProperty.LABEL], [_('Volume')])
         self.add_named(self._menu, 'compact')
         # Let the selected presentation determine the requested width.
         self.props.hhomogeneous = False
@@ -38,19 +34,33 @@ class VolumeControl(Gtk.Stack):
             connect_weak(player, signal, self._sync)
         self._sync()
 
-    def _controls(self):
-        box = Gtk.Box(spacing=0)
+    def _controls(self, *, vertical=False):
+        orientation = (Gtk.Orientation.VERTICAL if vertical
+                       else Gtk.Orientation.HORIZONTAL)
+        box = Gtk.Box(orientation=orientation)
         mute = Gtk.Button(css_classes=['flat'], valign=Gtk.Align.CENTER)
         mute.connect('clicked', lambda *_: self._player.toggle_mute())
         self._buttons.append(mute)
         box.append(mute)
-        scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL,
-                          adjustment=self._adjustment, draw_value=False,
-                          width_request=120, valign=Gtk.Align.CENTER)
+        scale = Gtk.Scale(orientation=orientation, adjustment=self._adjustment,
+                          draw_value=False, inverted=vertical)
         scale.update_property(
-            [Gtk.AccessibleProperty.LABEL], [_('Music Volume')])
+            [Gtk.AccessibleProperty.LABEL], [_('Volume')])
         self._scales.append(scale)
-        box.append(scale)
+        if vertical:
+            scale.set_size_request(-1, 128)
+            scale.set_halign(Gtk.Align.CENTER)
+            box.prepend(scale)
+        else:
+            scale.set_size_request(120, -1)
+            scale.set_valign(Gtk.Align.CENTER)
+            box.append(scale)
+        return box
+
+    def mini_controls(self):
+        """Share the app volume, level icon and mute state."""
+        box = self._controls()
+        self._sync()
         return box
 
     def _on_volume_changed(self, *args):
@@ -65,13 +75,12 @@ class VolumeControl(Gtk.Stack):
         self._updating = False
         level = ('muted' if value == 0 else 'low' if value < .33
                  else 'medium' if value < .67 else 'high')
-        icon = 'audio-volume-' + level + '-symbolic'
+        icon = 'music-volume-' + level + '-symbolic'
         action = _('Unmute Music') if value == 0 else _('Mute Music')
         for button in self._buttons:
             button.props.icon_name = icon
             button.props.tooltip_text = action
-        description = (_('Music Volume: Muted') if value == 0
-                       else _('Music Volume: %d%%') % round(value * 100))
+        description = _('Muted') if value == 0 else f'{value:.0%}'
         self._menu.props.icon_name = icon
         self._menu.props.tooltip_text = description
         for scale in self._scales:

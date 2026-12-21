@@ -4,18 +4,11 @@
   <template class="ArtistNavigationPage" parent="AdwNavigationPage">
     <property name="title">Artist</property>
     <child>
-      <object class="AdwToolbarView">
-        <child type="top">
-          <object class="AdwHeaderBar" id="_headerbar"/>
-        </child>
-        <property name="content">
-          <object class="GtkScrolledWindow" id="_artist_scrolled_window">
-            <property name="focusable">False</property>
-            <property name="hexpand">True</property>
-            <property name="vexpand">True</property>
-            <property name="hscrollbar_policy">never</property>
-          </object>
-        </property>
+      <object class="GtkScrolledWindow" id="_artist_scrolled_window">
+        <property name="focusable">False</property>
+        <property name="hexpand">True</property>
+        <property name="vexpand">True</property>
+        <property name="hscrollbar_policy">never</property>
       </object>
     </child>
   </template>

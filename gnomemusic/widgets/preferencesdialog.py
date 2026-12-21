@@ -5,8 +5,10 @@
 from __future__ import annotations
 import typing
 
-from gi.repository import GObject, Gio, Gtk, Adw
+from gi.repository import Gio, Gtk, Adw
 
+from gnomemusic.player import RepeatMode
+from gnomemusic.signals import connect_weak
 from gnomemusic.widgets.appearancepage import AppearancePage
 from gnomemusic.widgets.soundpage import SoundPage
 
@@ -22,6 +24,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
     __gtype_name__ = "PreferencesDialog"
 
     _inhibit_suspend_row = Gtk.Template.Child()
+    _shuffle_row = Gtk.Template.Child()
     _repeatmode_row = Gtk.Template.Child()
     _replay_gain_row = Gtk.Template.Child()
     _playback_page = Gtk.Template.Child()
@@ -42,9 +45,10 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.add(self._playback_page)
         self.set_visible_page_name('appearance')
 
-        self._repeatmode_row.props.selected = self._settings.get_enum("repeat")
-        self._repeatmode_row.connect(
-            "notify::selected", self._update_repeate_mode)
+        self._sync_modes()
+        self._repeatmode_row.connect("notify::selected", self._change_mode)
+        self._shuffle_row.connect("notify::active", self._change_mode)
+        connect_weak(self._settings, "changed::repeat", self._sync_modes)
 
         self._settings.bind(
             "replaygain", self._replay_gain_row, "active",
@@ -54,6 +58,16 @@ class PreferencesDialog(Adw.PreferencesDialog):
             "inhibit-suspend", self._inhibit_suspend_row, "active",
             Gio.SettingsBindFlags.DEFAULT)
 
-    def _update_repeate_mode(
-            self, row: Adw.ComboRow, value: GObject.ParamSpecInt) -> None:
-        self._settings.set_enum("repeat", row.props.selected)
+    def _sync_modes(self, *args):
+        mode = RepeatMode(self._settings.get_enum("repeat"))
+        self._repeatmode_row.props.selected = mode.loop.value
+        self._shuffle_row.props.active = mode.shuffled
+
+    def _change_mode(self, row, param):
+        mode = RepeatMode(self._settings.get_enum("repeat"))
+        if row is self._shuffle_row:
+            mode = mode.with_shuffle(row.props.active)
+        else:
+            mode = mode.with_loop(RepeatMode(row.props.selected))
+        if mode.value != self._settings.get_enum("repeat"):
+            self._settings.set_enum("repeat", mode.value)

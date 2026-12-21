@@ -126,4 +126,10 @@ assert settings.get_string('accent-color-dark') == '#fedcba'
         self.assertTrue(self.settings.get_boolean('replaygain'))
         dialog._repeatmode_row.props.selected = 2
         self.assertEqual(self.settings.get_enum('repeat'), 2)
+        dialog._shuffle_row.props.active = True
+        self.assertEqual(self.settings.get_enum('repeat'), 5)
+        self.settings.set_enum('repeat', 4)
+        self.assertTrue(dialog._shuffle_row.props.active)
+        self.assertEqual(dialog._repeatmode_row.props.selected, 1)
+        self.settings.reset('repeat')
         self.assertEqual(self.settings.get_string('accent-color-dark'), '#ff8800')

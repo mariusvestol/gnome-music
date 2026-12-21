@@ -5,7 +5,13 @@ Music is the GNOME music playing application.
 This local variant is based on GNOME Music 46.0 for Ubuntu 24.04. It keeps
 the existing GTK/libadwaita interface and adds:
 
-- **Home**: the opening tab shows your playlists, recently played albums,
+- Use the **sidebar** for Search, Home, Audiobooks, Radio and the full
+  library. Your playlists appear below Favorite Songs. Click the arrow beside
+  Library for Favorite Albums and Favorite Genres.
+  Hide the sidebar to show Home, Audiobooks, Radio and Search at the top.
+  The leftmost button opens the sidebar again. Music remembers your choice for wide
+  windows. Narrow windows use a temporary slide-out panel.
+- **Home** shows your playlists, recently played albums,
   genre shortcuts and **Less Played** albums. This row favors albums with
   no played tracks and those where you have heard a small share of your
   available tracks. Recently heard tracks add a modest penalty averaged
@@ -60,11 +66,11 @@ the existing GTK/libadwaita interface and adds:
   Double-click a song, use Play, or use the usual song menu. Changing genre,
   sorting or retagging files leaves the playing queue intact. Alt+1 through
   Alt+4 open Home, Library, Radio and Audiobooks respectively.
-- **Radio**: listen to NRJ France from the Radio tab (Alt+3), or from
+- **Radio**: listen to NRJ France from Radio (Alt+3), or from
   **Listen to Radio** when the library is empty or Tracker is unavailable.
   Stations appear as album-style cards. Click a cover to start listening
   directly, and stop using the player bar. Clicking an already playing
-  station keeps it playing; simply opening the Radio tab never connects.
+  station keeps it playing; simply opening Radio never connects.
   Covers have rounded corners. Both the card and player bar prefer the live
   song image, then a saved station cover, then the radio icon. Station covers
   are local files, with no image picker or additional network requests.
@@ -99,6 +105,15 @@ the existing GTK/libadwaita interface and adds:
   playback works offline and Resume Music remains available.
   Decoding, TLS and audio output still need some CPU and memory while live;
   the buffer limit is not a cap on the application's total memory.
+- **MiniPlayer**: choose the small window icon next to the star, the main menu
+  item or Ctrl+M during playback. Drag the artwork or title to move the window.
+  Right-click there for the desktop window menu (Alt+Space on GNOME), including
+  Always on Top where available. Hover over or focus the speaker to adjust
+  volume, or click it to mute. The arrow, Escape and Ctrl+M return to Music.
+  Closing the MiniPlayer quits Music. Both windows share one playback engine,
+  queue, volume and seek bar. Radio uses live artwork and the station fallback.
+  Audiobooks offer chapter names, speed, 15-second skips and an optional
+  current passage when a timed transcript is available.
 - **Up Next**: show the queue with the list button or Ctrl+J; drag upcoming
   songs to reorder them, use the row menu to move/remove them, or clear
   upcoming songs. A small gap separates your manual choices from the album
@@ -117,7 +132,10 @@ the existing GTK/libadwaita interface and adds:
   to a song in Up Next keep the existing order. Turning shuffle on during
   playback mixes the automatic remainder; turning it off restores that
   remainder's source order, preserving the current song and manual choices.
-  A shuffled pass stops at its end.
+  The two buttons around playback control shuffle (Ctrl+S) and repeat
+  (Ctrl+R) independently. Repeat cycles through off, all, one and back to
+  off. Changing repeat preserves the order of the current mix. With repeat
+  off a shuffled pass stops at its end. Both settings survive restarts.
   The mix gently favors songs you have not heard recently by choosing among
   up to eight random orders, without removing songs or ranking them
   deterministically.
@@ -132,14 +150,15 @@ the existing GTK/libadwaita interface and adds:
 - **Song menus**: right-click a song for Play Next, Add to Queue, Go to Album,
   Add to Playlist, or Star. The existing three-dot button opens the same menu.
   The currently playing song has a star and a three-dot menu in both the
-  player bar and the queue's Now Playing section. You can also right-click
-  its cover/title. Star changes stay in sync with the library.
+  player bar and the queue's Now Playing section. Click the cover in the
+  player bar to open the current album. Right-click the cover or title for
+  the song menu. Star changes stay in sync with the library.
 - **Sound**: a ten-band equalizer with presets, automatic headroom and a
   limiter, plus optional crossfade from 1–12 seconds. Zero disables overlap.
   Short songs use at most half their duration for the transition. Pause
   controls both tracks; seeking or skipping ends the active transition.
-- **Volume**: the player bar has a Music-only volume slider and mute button.
-  Smaller windows put the slider in a speaker popover. Volume and mute are
+- **Volume**: click the speaker on the right to open the vertical slider.
+  Drag up to raise the volume. The button below mutes Music. Volume and mute are
   saved between launches, work on both local songs and radio, and stay in
   effect through crossfades. Unmuting restores the previous level. Other
   apps and system volume are unaffected; MPRIS clients can also adjust it.

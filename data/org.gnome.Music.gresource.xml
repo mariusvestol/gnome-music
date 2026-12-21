@@ -49,7 +49,39 @@
     <file alias="deaf-symbolic.svg" preprocess="xml-stripblanks">icons/deaf-symbolic.svg</file>
     <file alias="music-playlist-symbolic.svg">icons/music-playlist-symbolic.svg</file>
     <file alias="music-artist-symbolic.svg">icons/music-artist-symbolic.svg</file>
+    <file alias="music-nav-sidebar-symbolic.svg">icons/music-nav-sidebar-symbolic.svg</file>
+    <file alias="music-nav-search-symbolic.svg">icons/music-nav-search-symbolic.svg</file>
+    <file alias="music-nav-home-symbolic.svg">icons/music-nav-home-symbolic.svg</file>
+    <file alias="music-nav-audiobooks-symbolic.svg">icons/music-nav-audiobooks-symbolic.svg</file>
+    <file alias="music-nav-radio-symbolic.svg">icons/music-nav-radio-symbolic.svg</file>
+    <file alias="music-nav-recent-symbolic.svg">icons/music-nav-recent-symbolic.svg</file>
+    <file alias="music-nav-artists-symbolic.svg">icons/music-nav-artists-symbolic.svg</file>
+    <file alias="music-nav-albums-symbolic.svg">icons/music-nav-albums-symbolic.svg</file>
+    <file alias="music-nav-songs-symbolic.svg">icons/music-nav-songs-symbolic.svg</file>
+    <file alias="music-nav-genres-symbolic.svg">icons/music-nav-genres-symbolic.svg</file>
+    <file alias="music-nav-playlists-symbolic.svg">icons/music-nav-playlists-symbolic.svg</file>
+    <file alias="music-nav-favorites-symbolic.svg">icons/music-nav-favorites-symbolic.svg</file>
     <file alias="music-radio-symbolic.svg">icons/music-radio-symbolic.svg</file>
+    <file alias="music-star-symbolic.svg">icons/music-star-symbolic.svg</file>
+    <file alias="music-starred-symbolic.svg">icons/music-starred-symbolic.svg</file>
+    <file alias="music-options-symbolic.svg">icons/music-options-symbolic.svg</file>
+    <file alias="music-mini-symbolic.svg">icons/music-mini-symbolic.svg</file>
+    <file alias="music-queue-symbolic.svg">icons/music-queue-symbolic.svg</file>
+    <file alias="music-volume-muted-symbolic.svg">icons/music-volume-muted-symbolic.svg</file>
+    <file alias="music-volume-low-symbolic.svg">icons/music-volume-low-symbolic.svg</file>
+    <file alias="music-volume-medium-symbolic.svg">icons/music-volume-medium-symbolic.svg</file>
+    <file alias="music-volume-high-symbolic.svg">icons/music-volume-high-symbolic.svg</file>
+    <file alias="music-shuffle-symbolic.svg">icons/music-shuffle-symbolic.svg</file>
+    <file alias="music-repeat-symbolic.svg">icons/music-repeat-symbolic.svg</file>
+    <file alias="music-repeat-song-symbolic.svg">icons/music-repeat-song-symbolic.svg</file>
+    <file alias="music-forward15-symbolic.svg">icons/music-forward15-symbolic.svg</file>
+    <file alias="music-back15-symbolic.svg">icons/music-back15-symbolic.svg</file>
+    <file alias="music-expand-symbolic.svg">icons/music-expand-symbolic.svg</file>
+    <file alias="music-play-symbolic.svg">icons/music-play-symbolic.svg</file>
+    <file alias="music-pause-symbolic.svg">icons/music-pause-symbolic.svg</file>
+    <file alias="music-stop-symbolic.svg">icons/music-stop-symbolic.svg</file>
+    <file alias="music-next-symbolic.svg">icons/music-next-symbolic.svg</file>
+    <file alias="music-previous-symbolic.svg">icons/music-previous-symbolic.svg</file>
     <file alias="question-round-symbolic.svg" preprocess="xml-stripblanks">icons/question-round-symbolic.svg</file>
   </gresource>
 </gresources>

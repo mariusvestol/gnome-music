@@ -16,7 +16,8 @@ class GenresView(Adw.Bin):
         super().__init__(name='genres')
         self._window = application.props.window
         self._library = library
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
+        body = Gtk.Box(css_classes=['player-inset'],
+                       orientation=Gtk.Orientation.VERTICAL, spacing=10,
                        margin_top=28, margin_bottom=24,
                        margin_start=24, margin_end=24)
         body.append(label(_('Genres'), 'title-1'))

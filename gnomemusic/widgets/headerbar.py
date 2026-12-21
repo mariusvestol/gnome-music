@@ -22,87 +22,62 @@
 # code, but you are not obligated to do so.  If you do not wish to do so,
 # delete this exception statement from your version.
 
-from enum import IntEnum
 from gettext import gettext as _
 
-from gi.repository import Adw, GObject, Gtk
+from gi.repository import Adw, Gtk
+
+from gnomemusic.widgets.navigation import OFFLINE, PRIMARY, icon_button
 
 
 @Gtk.Template(resource_path="/org/gnome/Music/ui/HeaderBar.ui")
 class HeaderBar(Adw.Bin):
-    """Headerbar of the application"""
-
-    class State(IntEnum):
-        """States the Headerbar can have"""
-        MAIN = 0
-        CHILD = 1
-        SEARCH = 2
-        EMPTY = 3
+    """Keep one navigation strip across the entire browsing history."""
 
     __gtype_name__ = "HeaderBar"
 
-    _search_button = Gtk.Template.Child()
+    _header_bin = Gtk.Template.Child()
     _headerbar = Gtk.Template.Child()
+    _back_button = Gtk.Template.Child()
     _menu_button = Gtk.Template.Child()
 
-    search_mode_active = GObject.Property(type=bool, default=False)
-    stack = GObject.Property(type=Adw.ViewStack)
-
-    def __init__(self, application):
-        """Initialize Headerbar
-
-        :param Application application: Application object
-        """
+    def __init__(self, navigate, toggle, back):
         super().__init__()
+        self._back_button.connect('clicked', lambda *_: back())
+        self._headerbar.add_css_class('flat')
+        self._headerbar.add_css_class('music-header')
+        self._headerbar.props.centering_policy = Adw.CenteringPolicy.LOOSE
+        pill = Gtk.Box(css_classes=['navigation-pill'], valign=Gtk.Align.CENTER)
+        self.toggle = icon_button('sidebar', _('Show Sidebar'), toggle)
+        pill.append(self.toggle)
+        self._buttons = {}
+        for key, title, symbol in PRIMARY[1:] + PRIMARY[:1]:
+            button = icon_button(symbol, title, lambda k=key: navigate(k))
+            pill.append(button)
+            self._buttons[key] = button
+        self.pill = Gtk.Revealer(
+            child=pill, transition_type=Gtk.RevealerTransitionType.CROSSFADE,
+            transition_duration=240, valign=Gtk.Align.CENTER)
+        self._headerbar.props.title_widget = self.pill
+        compact = Adw.Breakpoint.new(
+            Adw.BreakpointCondition.parse('max-width: 510px'))
+        compact.add_setter(self._header_bin, 'name', 'small-header')
+        self._header_bin.add_breakpoint(compact)
 
-        self._stack_switcher = Adw.ViewSwitcherTitle(
-            title=_("Music"))
-
-        self.bind_property(
-            "stack", self._stack_switcher, "stack",
-            GObject.BindingFlags.BIDIRECTIONAL
-            | GObject.BindingFlags.SYNC_CREATE)
-        self.bind_property(
-            "search-mode-active", self._search_button, "active",
-            GObject.BindingFlags.BIDIRECTIONAL
-            | GObject.BindingFlags.SYNC_CREATE)
-
-    @GObject.Property
-    def state(self):
-        """State of the widget
-
-        :returns: Widget state
-        :rtype: HeaderBar.State
-        """
-        return self._state
-
-    @state.setter  # type: ignore
-    def state(self, value):
-        """Set state of the of widget
-
-        This influences the look and functionality of the headerbar.
-
-        :param HeaderBar.State value: Widget state
-        """
-        self._state = value
-        self._update()
-
-        search_visible = self.props.state != HeaderBar.State.SEARCH
-        self._search_button.props.visible = search_visible
-
-        if value == HeaderBar.State.EMPTY:
-            self._search_button.props.sensitive = False
-            self._stack_switcher.hide()
+    def show_pill(self, visible):
+        if visible:
+            self.pill.add_css_class('expanded')
         else:
-            self._search_button.props.sensitive = True
-            self._stack_switcher.show()
+            self.pill.remove_css_class('expanded')
+        self.pill.props.reveal_child = visible
 
-    def _update(self):
-        if self.props.state != HeaderBar.State.MAIN:
-            self._headerbar.props.title_widget = None
-        else:
-            self._headerbar.props.title_widget = self._stack_switcher
+    def set_available(self, available):
+        for key, button in self._buttons.items():
+            button.props.sensitive = available or key in OFFLINE
 
-        self._menu_button.props.visible = (
-            self.props.state in [HeaderBar.State.MAIN, HeaderBar.State.EMPTY]
-        )
+    def select(self, key, can_go_back):
+        self._back_button.props.visible = can_go_back
+        for name, button in self._buttons.items():
+            if name == key:
+                button.add_css_class('current')
+            else:
+                button.remove_css_class('current')

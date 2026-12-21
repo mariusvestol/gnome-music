@@ -5,7 +5,7 @@
 from __future__ import annotations
 import typing
 
-from gi.repository import Adw, GObject, Gtk
+from gi.repository import Adw, GObject, Gtk, Pango
 
 from gnomemusic.coreartist import CoreArtist
 from gnomemusic.widgets.artistalbumswidget import ArtistAlbumsWidget
@@ -42,4 +42,12 @@ class ArtistNavigationPage(Adw.NavigationPage):
         artist_albums = ArtistAlbumsWidget(self._application)
         artist_albums.props.coreartist = self._coreartist
 
-        self._artist_scrolled_window.props.child = artist_albums
+        # Keep the artist visible even when the navigation pill occupies
+        # the header and individual albums suppress repeated artist labels.
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        body.append(Gtk.Label(
+            label=self.props.title, tooltip_text=self.props.title,
+            css_classes=['title-1'], ellipsize=Pango.EllipsizeMode.END,
+            margin_start=24, margin_end=24, margin_top=16))
+        body.append(artist_albums)
+        self._artist_scrolled_window.props.child = body

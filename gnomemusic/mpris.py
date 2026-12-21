@@ -23,12 +23,15 @@
 # delete this exception statement from your version.
 
 import re
+from bisect import bisect_right
+from pathlib import Path
 
 from gi.repository import Gio, GLib
 
 from gnomemusic.grilowrappers.grltrackerplaylists import Playlist
 from gnomemusic.gstplayer import Playback
 from gnomemusic.player import RepeatMode
+from gnomemusic.utils import View
 from gnomemusic.widgets.songwidget import SongWidget
 
 
@@ -173,6 +176,19 @@ class MPRIS(DBusInterface):
                 <arg name='invalidated_properties' type='as' />
             </signal>
         </interface>
+        <interface name='org.gnome.Music.MiniPlayer'>
+            <method name='ToggleFavorite'>
+                <arg direction='in' name='TrackId' type='o'/>
+            </method>
+            <method name='GetRadioArt'>
+                <arg direction='in' name='TrackId' type='o'/>
+                <arg direction='out' name='Thumbnail' type='ay'/>
+            </method>
+            <method name='GetPassage'>
+                <arg direction='in' name='TrackId' type='o'/>
+                <arg direction='out' name='Passage' type='(ssx)'/>
+            </method>
+        </interface>
         <interface name='org.mpris.MediaPlayer2'>
             <method name='Raise'>
             </method>
@@ -284,6 +300,9 @@ class MPRIS(DBusInterface):
         self._app = app
         self._log = app.props.log
         self._player = app.props.player
+        self._watched_song = None
+        self._reader = app.props.window.views[View.AUDIOBOOK]
+        self._reader.connect('chapters-changed', self._on_book_duration)
         self._player.connect(
             'song-changed', self._on_current_song_changed)
         self._player.connect('notify::state', self._on_player_state_changed)
@@ -340,23 +359,65 @@ class MPRIS(DBusInterface):
     def _get_loop_status(self):
         if self._player.props.audiobook is not None:
             return 'None'
-        if self._player.props.repeat_mode == RepeatMode.ALL:
+        if self._player.props.repeat_mode.loop == RepeatMode.ALL:
             return "Playlist"
-        elif self._player.props.repeat_mode == RepeatMode.SONG:
+        elif self._player.props.repeat_mode.loop == RepeatMode.SONG:
             return "Track"
         else:
             return "None"
 
+    # Optional Quick Settings controls. Only return data for the current
+    # track, on demand, without reading files or contacting radio servers.
+    def _toggle_favorite(self, track_id):
+        song = self._player.props.current_song
+        if (song and song.props.is_tracker
+                and track_id == self._get_song_dbus_path()):
+            song.props.favorite = not song.props.favorite
+
+    def _get_radio_art(self, track_id):
+        track = self._player.props.radio_metadata
+        if (self._player.props.radio_mode and track and track.cover
+                and track_id == self._get_song_dbus_path()):
+            return track.cover.save_to_png_bytes().get_data()
+        return b''
+
+    def _get_passage(self, track_id):
+        book = self._player.props.audiobook
+        if book is not None and track_id == self._get_song_dbus_path():
+            mini = getattr(self._app, '_mini_player', None)
+            transcript = (self._reader.transcript if self._reader.book is book
+                          else None)
+            if not transcript and mini and mini._book is book:
+                transcript = mini._transcript
+            if transcript:
+                seconds = max(0., self._player.get_position())
+                i = transcript.segment_at(seconds)
+                j = bisect_right(transcript.chapters, seconds,
+                                 key=lambda c: c.start) - 1
+                chapter = transcript.chapters[j].title if j >= 0 else ''
+                line = transcript.segments[i].text if i >= 0 else ''
+                upcoming = []
+                if i + 1 < len(transcript.starts):
+                    upcoming.append(transcript.starts[i + 1])
+                if j + 1 < len(transcript.chapters):
+                    upcoming.append(transcript.chapters[j + 1].start)
+                return chapter, line[:512], int(min(upcoming, default=0) * 1e6)
+        return '', '', 0
+
     def _get_metadata(self, coresong=None, index=None):
         if coresong is None and self._player.props.audiobook is not None:
             book = self._player.props.audiobook
-            return {
+            metadata = {
+                'music:passage': GLib.Variant('b', bool(book.transcript)),
                 'mpris:trackid': GLib.Variant('o', self._get_song_dbus_path()),
                 'xesam:title': GLib.Variant('s', book.title),
                 'xesam:url': GLib.Variant('s', book.uri),
                 'mpris:length': GLib.Variant('x', int(max(
                     book.duration, self._player.props.duration, 0) * 1e6)),
             }
+            if book.cover and Path(book.cover).is_absolute():
+                metadata['mpris:artUrl'] = GLib.Variant('s', Path(book.cover).as_uri())
+            return metadata
         if coresong is None and self._player.props.radio_mode:
             station = self._player.props.radio_station
             track = self._player.props.radio_metadata
@@ -365,6 +426,8 @@ class MPRIS(DBusInterface):
                 'xesam:title': GLib.Variant(
                     's', track.title if track else station.name),
                 'xesam:url': GLib.Variant('s', station.url),
+                'music:station': GLib.Variant('s', station.name),
+                'music:radioArt': GLib.Variant('b', bool(track and track.cover)),
             }
             if track and track.artist:
                 metadata['xesam:artist'] = GLib.Variant('as', [track.artist])
@@ -388,6 +451,7 @@ class MPRIS(DBusInterface):
             'mpris:length': GLib.Variant('x', length),
             'xesam:useCount': GLib.Variant('i', coresong.props.play_count),
             'xesam:userRating': GLib.Variant('d', user_rating),
+            'music:canFavorite': GLib.Variant('b', coresong.props.is_tracker),
             'xesam:title': GLib.Variant('s', coresong.props.title),
             'xesam:album': GLib.Variant('s', coresong.props.album),
             'xesam:artist': GLib.Variant('as', [artist]),
@@ -507,12 +571,22 @@ class MPRIS(DBusInterface):
             self._on_player_model_changed(self._player_model, 0, 0, 0)
 
     def _on_current_song_changed(self, player):
+        if self._watched_song is not player.props.current_song:
+            if self._watched_song:
+                self._watched_song.disconnect(self._favorite_handler)
+                self._watched_song.disconnect(self._art_handler)
+            self._watched_song = player.props.current_song
+            if self._watched_song:
+                self._favorite_handler = self._watched_song.connect(
+                    'notify::favorite', self._song_details_changed)
+                self._art_handler = self._watched_song.connect(
+                    'notify::thumbnail', self._song_details_changed)
         self._on_repeat_mode_changed(player, None)
         # Repeating a song resets position, but metadata must still be sent
         # when returning from radio or explicitly selecting another song.
         if (not self._player.props.radio_mode
                 and self._player.props.audiobook is None
-                and self._player.props.repeat_mode == RepeatMode.SONG):
+                and self._player.props.repeat_mode.loop == RepeatMode.SONG):
             self._seeked(0)
 
         if self._player_model_changed_id is None:
@@ -567,7 +641,7 @@ class MPRIS(DBusInterface):
 
         is_shuffled = (
             self._player.props.audiobook is None
-            and self._player.props.repeat_mode == RepeatMode.SHUFFLE)
+            and self._player.props.repeat_mode.shuffled)
         if is_shuffled != self._previous_is_shuffled:
             properties["Shuffle"] = GLib.Variant("b", is_shuffled)
             self._previous_is_shuffled = is_shuffled
@@ -585,6 +659,12 @@ class MPRIS(DBusInterface):
     def _on_seek_finished(self, player):
         position_second = self._player.get_position()
         self._seeked(int(position_second * 1e6))
+
+    def _song_details_changed(self, song, *args):
+        if self._player.props.current_song is song:
+            self._properties_changed(
+                MPRIS.MEDIA_PLAYER2_PLAYER_IFACE,
+                {'Metadata': GLib.Variant('a{sv}', self._get_metadata())}, [])
 
     def _on_book_duration(self, *args):
         if self._player.props.audiobook is not None:
@@ -864,8 +944,7 @@ class MPRIS(DBusInterface):
             position_msecond = int(self._player.get_position() * 1e6)
             playback_status = self._get_playback_status()
             is_shuffle = (self._player.props.audiobook is None
-                          and self._player.props.repeat_mode
-                          == RepeatMode.SHUFFLE)
+                          and self._player.props.repeat_mode.shuffled)
             can_play = (self._player.props.radio_mode
                         or self._player.props.audiobook is not None
                         or self._player.props.current_song is not None)
@@ -922,17 +1001,14 @@ class MPRIS(DBusInterface):
             elif property_name == 'Volume':
                 self._player.set_volume(new_value)
             elif property_name == 'LoopStatus':
-                if new_value == 'None':
-                    self._player.props.repeat_mode = RepeatMode.NONE
-                elif new_value == 'Track':
-                    self._player.props.repeat_mode = RepeatMode.SONG
-                elif new_value == 'Playlist':
-                    self._player.props.repeat_mode = RepeatMode.ALL
+                loop = {'None': RepeatMode.NONE, 'Track': RepeatMode.SONG,
+                        'Playlist': RepeatMode.ALL}.get(new_value)
+                if loop is not None:
+                    mode = self._player.props.repeat_mode
+                    self._player.props.repeat_mode = mode.with_loop(loop)
             elif property_name == 'Shuffle':
-                if new_value:
-                    self._player.props.repeat_mode = RepeatMode.SHUFFLE
-                else:
-                    self._player.props.repeat_mode = RepeatMode.NONE
+                mode = self._player.props.repeat_mode
+                self._player.props.repeat_mode = mode.with_shuffle(new_value)
         else:
             self._log.warning(
                 "MPRIS does not implement {} interface".format(interface_name))

@@ -55,6 +55,16 @@ list > row:selected label {
   color: @accent_fg_color;
 }
 
+/* Album tiles keep the accent hue without turning into a solid block. */
+#albums gridview > child:selected {
+  background-color: alpha(@accent_bg_color, 0.16);
+  color: @window_fg_color;
+}
+
+#albums gridview > child:selected label {
+  color: @window_fg_color;
+}
+
 *:focus-visible {
   outline-color: alpha(@accent_color, 0.65);
 }
@@ -327,3 +337,342 @@ windowcontrols button:active {
 windowcontrols button:disabled {
   opacity: 0.4;
 }
+
+/* Shuffle and repeat stay legible even when the window is in the backdrop. */
+button.playback-mode,
+button.playback-mode:checked {
+  background: none;
+  border: none;
+  box-shadow: none;
+  color: alpha(@window_fg_color, 0.72);
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 50%;
+}
+button.playback-mode:checked {
+  color: @accent_color;
+  background-image: radial-gradient(circle, @accent_color 1.7px, transparent 2.2px);
+  background-size: 5px 5px;
+  background-position: center bottom;
+  background-repeat: no-repeat;
+}
+button.playback-mode:checked image { color: @accent_color; }
+button.playback-mode:hover { background-color: alpha(@window_fg_color, 0.07); }
+button.playback-mode:active { background-color: alpha(@window_fg_color, 0.13); }
+#tight-controls button { min-width: 26px; padding: 0; }
+#tight-controls button.pill { min-width: 40px; }
+
+window.mini-player {
+  border-radius: 20px;
+  color: @window_fg_color;
+  background: linear-gradient(115deg, mix(@window_bg_color, @window_fg_color, 0.038),
+                                      @window_bg_color 75%);
+  outline: 1px solid alpha(@window_fg_color, 0.11);
+  outline-offset: -1px;
+}
+.mini-body { padding: 12px 16px 12px 12px; }
+.mini-halo { filter: blur(13px); opacity: 0.32; }
+.mini-body label, .mini-body button, .mini-body image {
+  color: @window_fg_color;
+  -gtk-icon-shadow: none;
+}
+.mini-body .mini-title { font-size: 15px; font-weight: 700; }
+.mini-body .mini-subtitle { font-size: 13px; opacity: 0.67; }
+.mini-body button, .mini-body button:checked {
+  border: none;
+  background: none;
+  box-shadow: none;
+  min-width: 30px;
+  min-height: 30px;
+  margin: 0;
+  padding: 0;
+  border-radius: 999px;
+}
+.mini-body button:hover { background-color: alpha(@window_fg_color, 0.08); }
+.mini-body button:active { background-color: alpha(@window_fg_color, 0.15); }
+.mini-body button:disabled { opacity: 0.32; }
+.mini-body button:checked image { color: @accent_color; }
+.mini-body button.mini-expand { opacity: 0.64; }
+.mini-body button.mini-expand:hover { opacity: 1; }
+.mini-body button.mini-play { min-width: 38px; min-height: 34px; }
+.mini-body button.mini-play image { -gtk-icon-size: 22px; }
+.mini-body button.mini-skip image { -gtk-icon-size: 20px; }
+.mini-body .book-speed > button {
+  min-width: 36px;
+  min-height: 24px;
+  padding: 0 2px;
+  font-size: 12px;
+  font-weight: bold;
+  background-color: alpha(@window_fg_color, 0.07);
+}
+.mini-body .book-speed arrow { min-width: 0; min-height: 0; -gtk-icon-size: 0; }
+.mini-body .book-speed > button > box { border-spacing: 0; }
+.mini-body scale { padding: 0 5px; min-height: 18px; }
+.mini-body scale trough, .mini-body scale highlight {
+  min-height: 4px;
+  border: none;
+  border-radius: 4px;
+  box-shadow: none;
+}
+.mini-body scale trough { background: alpha(@window_fg_color, 0.14); }
+.mini-body scale slider {
+  min-width: 10px;
+  min-height: 10px;
+  margin: -3px;
+  border-radius: 50%;
+  background: @accent_bg_color;
+  box-shadow: none;
+  border: none;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+.mini-body scale:hover slider, .mini-body scale:focus-visible slider,
+.mini-body scale:active slider, .mini-volume scale slider {
+  opacity: 1;
+}
+.mini-body .mini-live {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  border-radius: 5px;
+  color: @accent_color;
+  background: alpha(@accent_bg_color, 0.13);
+  padding: 2px 6px;
+}
+.mini-body .mini-passage {
+  font-size: 16px;
+  font-weight: 600;
+  padding: 12px 4px 5px;
+  color: mix(@accent_color, @window_fg_color, 0.35);
+}
+
+/* The sidebar stays quiet so album artwork and the active row stand out. */
+.music-sidebar {
+  background: mix(@window_bg_color, @window_fg_color, 0.038);
+  color: @window_fg_color;
+}
+.music-sidebar headerbar, headerbar.music-header {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  min-height: 48px;
+}
+headerbar.music-header > windowhandle > box {
+  min-height: 48px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.music-sidebar list.nav-list {
+  background: transparent;
+  color: @window_fg_color;
+  border: none;
+}
+.music-sidebar list.nav-list > row {
+  min-height: 32px;
+  padding: 1px 12px;
+  margin: 0;
+  border-radius: 7px;
+  border: none;
+  font-weight: 500;
+  transition: background-color 140ms ease;
+}
+.music-sidebar list.nav-list > row image { color: mix(@accent_bg_color, @accent_color, 0.32); }
+.music-sidebar list.nav-list > row:hover { background: alpha(@window_fg_color, 0.055); }
+.music-sidebar list.nav-list > row.current,
+.music-sidebar .nav-heading-button.current > button {
+  background: alpha(@window_fg_color, 0.11);
+  box-shadow: none;
+}
+.music-sidebar list.nav-list > row.current label {
+  color: @window_fg_color;
+  font-weight: 600;
+}
+.music-sidebar .nav-heading {
+  font-size: 0.84em;
+  font-weight: bold;
+  color: alpha(@window_fg_color, 0.56);
+  margin: 16px 7px 5px;
+}
+.music-sidebar .nav-heading-button { margin: 12px 0 1px; }
+.music-sidebar .nav-heading-button > button { padding: 0; min-height: 0; }
+.music-sidebar .nav-heading-button .nav-heading { margin: 4px 7px; }
+.music-sidebar .nav-heading image { opacity: 0.6; }
+.music-sidebar button.nav-icon { color: alpha(@window_fg_color, 0.8); }
+
+.navigation-pill, .player-capsule {
+  color: @window_fg_color;
+  background-color: mix(@window_bg_color, @window_fg_color, 0.048);
+  background-image: linear-gradient(to bottom, alpha(white, 0.06), transparent);
+  border: 1px solid alpha(@window_fg_color, 0.1);
+  box-shadow: inset 0 1px alpha(white, 0.16), 0 2px 6px alpha(black, 0.1);
+  border-radius: 100px;
+}
+.music-header revealer > .navigation-pill {
+  transform: translateY(-3px);
+  transition: transform 260ms cubic-bezier(0.2, 0.8, 0.25, 1);
+}
+.music-header revealer.expanded > .navigation-pill {
+  transform: none;
+}
+.navigation-pill {
+  padding: 3px;
+  margin: 3px 2px 5px;
+}
+.navigation-pill button.nav-icon {
+  padding: 0;
+  min-width: 50px;
+  min-height: 34px;
+  margin: 0;
+  border-radius: 100px;
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  color: alpha(@window_fg_color, 0.75);
+  transition: background-color 160ms ease, color 160ms ease;
+}
+.navigation-pill button.nav-icon:hover {
+  background: alpha(@window_fg_color, 0.06);
+  color: @window_fg_color;
+}
+.navigation-pill button.nav-icon.current {
+  background: alpha(@window_fg_color, 0.105);
+  color: @window_fg_color;
+}
+#small-header .navigation-pill button.nav-icon {
+  min-width: 28px;
+  min-height: 30px;
+}
+#small-header headerbar { padding: 0; }
+#small-header headerbar > windowhandle > box { padding: 0; }
+#small-header headerbar button.image-button { min-width: 25px; padding: 0; }
+#small-header headerbar windowcontrols button { margin: 0 1px; }
+#small-header .navigation-pill { margin-left: 0; margin-right: 0; }
+.music-header button image { -gtk-icon-size: 16px; }
+.music-header .navigation-pill button image { -gtk-icon-size: 20px; }
+button.search-dismiss:checked {
+  background: alpha(@window_fg_color, 0.08);
+  color: @window_fg_color;
+  box-shadow: none;
+  border: none;
+  margin-left: 8px;
+  border-radius: 100px;
+}
+
+toolbarview.player-view > .bottom-bar,
+toolbarview.player-view > .bottom-bar:backdrop {
+  background: transparent;
+  box-shadow: none;
+  border: none;
+}
+.player-view.floating .player-inset { padding-bottom: 90px; }
+.player-view.floating .player-capsule {
+  background-color: alpha(@player_bg_color, 0.97);
+  box-shadow: inset 0 1px alpha(white, 0.12), 0 3px 9px alpha(black, 0.18);
+}
+.player-capsule {
+  margin: 9px 16px 15px;
+  padding: 9px 12px 9px 10px;
+  border-radius: 17px;
+  background-color: @player_bg_color;
+  background-image: linear-gradient(to bottom, transparent, alpha(@window_fg_color, 0.018));
+  border-color: alpha(@window_fg_color, 0.16);
+  box-shadow: inset 0 1px alpha(white, 0.1), 0 3px 9px alpha(black, 0.13);
+}
+.player-capsule .player-info { margin-right: 28px; }
+.player-capsule button.player-cover {
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  box-shadow: none;
+}
+.player-capsule button.player-cover:disabled,
+.player-capsule button.player-cover:disabled image { opacity: 1; }
+.player-capsule button.player-cover:hover:not(:disabled) image { opacity: 0.84; }
+.player-capsule button.player-cover:focus-visible { outline: 2px solid @accent_color; }
+.player-capsule .transport > button,
+.player-capsule .transport > button.playback-mode,
+.player-capsule .player-actions button.flat,
+.player-capsule .player-actions menubutton.flat > button {
+  padding: 0;
+  min-width: 36px;
+  min-height: 34px;
+  border-radius: 100px;
+}
+.player-capsule .player-actions button.flat,
+.player-capsule .player-actions menubutton.flat > button {
+  margin: 0 2px;
+}
+.player-capsule .transport > button:not(:checked),
+.player-capsule .player-actions button.flat:not(:checked),
+.player-capsule .player-actions menubutton.flat > button:not(:checked) {
+  color: alpha(@window_fg_color, 0.68);
+}
+.player-capsule .transport > button:not(:checked):hover,
+.player-capsule .player-actions button.flat:hover,
+.player-capsule .player-actions menubutton.flat > button:hover {
+  color: @window_fg_color;
+}
+.player-capsule .transport > button:not(.playback-mode) image {
+  -gtk-icon-size: 21px;
+}
+.player-capsule .player-actions button image,
+.player-capsule .transport > button.playback-mode image {
+  -gtk-icon-size: 20px;
+  -gtk-icon-shadow: none;
+}
+.player-capsule .player-info label { font-size: 0.94em; }
+.player-capsule .player-timeline label {
+  font-size: 0.8em;
+  color: alpha(@window_fg_color, 0.6);
+}
+.player-capsule .smooth-scale { padding: 0 4px; min-height: 14px; }
+.player-capsule .smooth-scale trough,
+.player-capsule .smooth-scale highlight { min-height: 3px; }
+.player-capsule .smooth-scale:not(:hover):not(:active):not(:focus-visible) highlight {
+  background-color: alpha(@window_fg_color, 0.56);
+  border-color: transparent;
+}
+.player-capsule .smooth-scale slider {
+  min-width: 9px;
+  min-height: 9px;
+  margin: -3px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.player-capsule .smooth-scale:hover slider,
+.player-capsule .smooth-scale:focus-visible slider,
+.player-capsule .smooth-scale:active slider { opacity: 1; }
+.player-capsule.compact {
+  margin: 6px 9px 10px;
+  padding: 7px 10px;
+  border-radius: 21px;
+}
+.player-capsule.compact .player-info { margin: 0 0 4px; }
+.player-capsule.compact .transport > button.flat,
+.player-capsule.compact .player-actions button.flat,
+.player-capsule.compact .player-actions menubutton.flat > button {
+  min-width: 28px;
+  min-height: 32px;
+  padding: 0;
+  margin: 0;
+}
+
+/* Use the star itself as the indicator, including with custom GTK themes. */
+button.flat.star,
+button.flat.star:hover,
+button.flat.star:active,
+button.flat.star:checked {
+  background: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+button.flat.star image {
+  opacity: 1;
+  -gtk-icon-shadow: none;
+}
+button.flat.star:checked image { color: @accent_bg_color; }
+button.flat.star:focus-visible { outline: 2px solid @accent_color; }

@@ -13,6 +13,11 @@
           <object class="AdwPreferencesGroup">
             <property name="title" translatable="true">Player Settings</property>
             <child>
+              <object class="AdwSwitchRow" id="_shuffle_row">
+                <property name="title" translatable="true">Shuffle</property>
+              </object>
+            </child>
+            <child>
               <object class="AdwComboRow" id="_repeatmode_row">
                 <property name="title" translatable="true">Repeat Mode</property>
                 <property name="model">
@@ -21,7 +26,6 @@
                       <item translatable="true">None</item>
                       <item translatable="true">Song</item>
                       <item translatable="true">All</item>
-                      <item translatable="true">Shuffle</item>
                     </items>
                   </object>
                 </property>

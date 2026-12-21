@@ -9,7 +9,7 @@ from gnomemusic.signals import connect_weak
 
 class FavoriteButton(Gtk.ToggleButton):
     def __init__(self, library, kind, item):
-        super().__init__(css_classes=['circular', 'flat'],
+        super().__init__(css_classes=['circular', 'flat', 'star'],
                          valign=Gtk.Align.CENTER)
         self._library = library
         self._kind = kind
@@ -23,8 +23,8 @@ class FavoriteButton(Gtk.ToggleButton):
         self._updating = True
         self.props.active = getattr(
             self._library, 'is_favorite_' + self._kind)(self._item)
-        self.props.icon_name = ('starred-symbolic' if self.props.active
-                                else 'non-starred-symbolic')
+        self.props.icon_name = ('music-starred-symbolic' if self.props.active
+                                else 'music-star-symbolic')
         self.props.tooltip_text = (_('Remove from Favorites')
                                    if self.props.active
                                    else _('Add to Favorites'))

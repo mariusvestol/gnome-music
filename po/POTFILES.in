@@ -48,6 +48,8 @@ gnomemusic/widgets/favoritebutton.py
 gnomemusic/widgets/genrecard.py
 gnomemusic/widgets/genrenavigationpage.py
 gnomemusic/widgets/headerbar.py
+gnomemusic/widgets/navigation.py
+gnomemusic/widgets/miniplayer.py
 gnomemusic/widgets/playertoolbar.py
 gnomemusic/widgets/playlistcontrols.py
 gnomemusic/widgets/playlistdialog.py

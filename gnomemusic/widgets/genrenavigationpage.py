@@ -36,12 +36,6 @@ def artist_card(application, artist):
     return button
 
 
-def page_toolbar(page, child):
-    toolbar = Adw.ToolbarView(content=child)
-    toolbar.add_top_bar(Adw.HeaderBar())
-    page.props.child = toolbar
-
-
 class GenreCollectionPage(Adw.NavigationPage):
     def __init__(self, application, library, group, kind, title):
         super().__init__(title='{} · {}'.format(group.props.name, title))
@@ -49,7 +43,7 @@ class GenreCollectionPage(Adw.NavigationPage):
             self.props.title = _('Songs by Genre')
             view = GenreSongsView(application, library)
             view.select_genre(group.key)
-            page_toolbar(self, view)
+            self.props.child = view
             return
         factories = {
             'albums': lambda item: album_card(application, item),
@@ -64,8 +58,13 @@ class GenreCollectionPage(Adw.NavigationPage):
             model=Gtk.NoSelection.new(getattr(group, kind)), factory=factory,
             min_columns=1, max_columns=5, margin_top=20, margin_bottom=20,
             margin_start=24, margin_end=24)
-        page_toolbar(self, Gtk.ScrolledWindow(
-            hscrollbar_policy=Gtk.PolicyType.NEVER, child=grid))
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=16)
+        heading = label(self.props.title, 'title-1')
+        heading.props.margin_start = heading.props.margin_end = 24
+        body.append(heading)
+        body.append(grid)
+        self.props.child = Gtk.ScrolledWindow(
+            hscrollbar_policy=Gtk.PolicyType.NEVER, child=body)
 
 
 class GenreNavigationPage(Adw.NavigationPage):
@@ -128,9 +127,9 @@ class GenreNavigationPage(Adw.NavigationPage):
                           .show_library('playlists'))
         self._empty.append(playlists)
         body.append(self._empty)
-        page_toolbar(self, Gtk.ScrolledWindow(
+        self.props.child = Gtk.ScrolledWindow(
             hscrollbar_policy=Gtk.PolicyType.NEVER,
-            child=Adw.Clamp(maximum_size=1200, child=body)))
+            child=Adw.Clamp(maximum_size=1200, child=body))
         connect_weak(library, 'changed', self._refresh)
         self._refresh()
 

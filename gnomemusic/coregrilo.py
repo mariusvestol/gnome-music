@@ -106,7 +106,10 @@ class CoreGrilo(GObject.GObject):
                     self._log.debug(
                         "Failed to activate {} plugin.".format(plugin_id))
 
-        weakref.finalize(self, Grl.deinit)
+        # Media objects can still be alive at interpreter shutdown. Running
+        # Grl.deinit from atexit invalidates their metadata registry before
+        # their final unref. Only deinitialize on normal object disposal.
+        weakref.finalize(self, Grl.deinit).atexit = False
 
     def _on_tracker_available_changed(self, klass, value):
         # FIXME:No removal support yet.

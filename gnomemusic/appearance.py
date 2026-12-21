@@ -130,6 +130,7 @@ class Appearance:
         @define-color theme_selected_fg_color @accent_fg_color;
         @define-color selected_bg_color @accent_bg_color;
         @define-color selected_fg_color @accent_fg_color;
+        @define-color player_bg_color {'#202020' if dark else '#f7f7f7'};
         @define-color genre_fg_color {'#fbf2e8' if dark else '#302e28'};
         @define-color genre_shade_color {'#000000' if dark else '#ffffff'};
         """

@@ -27,7 +27,8 @@ class RadioView(Adw.Bin):
         super().__init__(name='radio')
         self._player = application.props.player
         self._station = NRJ_FRANCE
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=28,
+        body = Gtk.Box(css_classes=['player-inset'],
+                       orientation=Gtk.Orientation.VERTICAL, spacing=28,
                        margin_start=24, margin_end=24,
                        margin_top=28, margin_bottom=36)
         heading = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)

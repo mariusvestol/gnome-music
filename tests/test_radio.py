@@ -648,8 +648,10 @@ class RadioTests(unittest.TestCase):
         host.present()
         try:
             self.start_music()
+            self.assertTrue(toolbar._cover_button.get_sensitive())
             self.player.props.repeat_mode = RepeatMode.SONG
             self.start_radio()
+            self.assertFalse(toolbar._cover_button.get_sensitive())
             self.assertEqual(toolbar._title_label.props.label, self.station.name)
             self.assertEqual(toolbar._artist_label.props.label, 'Live')
             self.assertFalse(toolbar.scale_and_timer.props.visible)

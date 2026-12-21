@@ -35,8 +35,11 @@ from gnomemusic.musiclogger import MusicLogger
 
 class ArtSize(Enum):
     """Enum for icon sizes"""
+    SIDEBAR = (20, 20)
+    PLAYER = (36, 36)
     XSMALL = (42, 42)
     SMALL = (74, 74)
+    MINI = (96, 96)
     MEDIUM = (192, 192)
     LARGE = (256, 256)
 

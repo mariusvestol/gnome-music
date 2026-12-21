@@ -497,9 +497,11 @@ class AudiobookPlaybackTests(unittest.TestCase):
         toolbar.setup_song_controls(self.app)
         self.start_book()
         self.assertEqual(toolbar._title_label.props.label, self.book.title)
+        self.assertFalse(toolbar._cover_button.get_sensitive())
         self.assertTrue(toolbar.scale_and_timer.props.visible)
         self.assertFalse(toolbar._song_controls.props.visible)
-        self.assertFalse(toolbar._repeat_menu_button.props.visible)
+        self.assertFalse(toolbar._repeat_button.props.visible)
+        self.assertFalse(toolbar._shuffle_button.props.visible)
         self.assertTrue(toolbar._prev_button.props.sensitive)
         self.assertEqual(toolbar._prev_button.props.tooltip_text,
                          'Back 15 Seconds')
@@ -513,7 +515,8 @@ class AudiobookPlaybackTests(unittest.TestCase):
         self.player.play_queue_position(0)
         self.assertTrue(fixture.spin(2, lambda:
             self.player.props.state == Playback.PLAYING))
-        self.assertTrue(toolbar._repeat_menu_button.props.visible)
+        self.assertTrue(toolbar._repeat_button.props.visible)
+        self.assertTrue(toolbar._shuffle_button.props.visible)
         self.assertEqual(toolbar._title_label.props.label, 'Song 0')
 
     def test_folder_book_uses_toolbar_and_live_text_keeps_playing(self):

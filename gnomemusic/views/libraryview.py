@@ -42,50 +42,15 @@ class LibraryView(Adw.Bin):
                                     application.props.window.show_genre(
                                         selected.key)),
             _('Star a genre to find it here.'))
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        switcher = Gtk.StackSwitcher(stack=self._stack,
-                                     halign=Gtk.Align.CENTER)
-        wide = Gtk.ScrolledWindow(
-            hscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
-            vscrollbar_policy=Gtk.PolicyType.NEVER,
-            propagate_natural_height=True, margin_top=16,
-            margin_start=16, margin_end=16, child=switcher)
-        self._selector = Gtk.Stack()
-        self._selector.add_named(wide, 'wide')
-        self._sections = ['songs', 'playlists', 'albums', 'genres']
-        self._dropdown = Gtk.DropDown.new_from_strings([
-            _('Favorite Songs'), _('Playlists'), _('Favorite Albums'),
-            _('Favorite Genres')])
-        self._dropdown.set_margin_top(16)
-        self._dropdown.set_margin_start(24)
-        self._dropdown.set_margin_end(24)
-        self._selector.add_named(self._dropdown, 'narrow')
-        connect_weak(self._dropdown, 'notify::selected', self._selected)
-        connect_weak(self._stack, 'notify::visible-child',
-                     self._section_changed)
-        body.append(self._selector)
-        body.append(self._stack)
-        responsive = Adw.BreakpointBin(
-            child=body, width_request=300, height_request=240)
-        compact = Adw.Breakpoint.new(
-            Adw.BreakpointCondition.parse('max-width: 650px'))
-        compact.add_setter(self._selector, 'visible-child-name', 'narrow')
-        responsive.add_breakpoint(compact)
-        self.props.child = responsive
+        self.props.child = self._stack
         self.select('playlists')
-
-    def _selected(self, *args):
-        self.select(self._sections[self._dropdown.props.selected])
-
-    def _section_changed(self, *args):
-        self._dropdown.props.selected = self._sections.index(
-            self._stack.props.visible_child_name)
 
     def select(self, section):
         self._stack.props.visible_child_name = section
 
     def _collection(self, key, title, model, card, empty, create=None):
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
+        body = Gtk.Box(css_classes=['player-inset'],
+                       orientation=Gtk.Orientation.VERTICAL, spacing=18,
                        margin_top=24, margin_bottom=32,
                        margin_start=24, margin_end=24)
         heading = Gtk.Box(spacing=12)

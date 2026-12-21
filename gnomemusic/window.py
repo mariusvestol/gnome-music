@@ -27,7 +27,7 @@ from typing import Optional
 from gi.repository import Adw, Gtk, Gdk, GLib, GObject
 from gettext import gettext as _
 
-from gnomemusic.player import RepeatMode
+from gnomemusic.signals import connect_weak
 from gnomemusic.trackerwrapper import TrackerState
 from gnomemusic.utils import View
 from gnomemusic.views.albumsview import AlbumsView
@@ -41,6 +41,7 @@ from gnomemusic.views.audiobooksview import AudiobooksView
 from gnomemusic.librarybrowse import LibraryBrowse
 from gnomemusic.widgets.statusnavigationpage import StatusNavigationPage
 from gnomemusic.widgets.headerbar import HeaderBar
+from gnomemusic.widgets.navigation import NavigationSidebar, OFFLINE
 from gnomemusic.widgets.playertoolbar import PlayerToolbar  # noqa: F401
 from gnomemusic.widgets.playlistdialog import PlaylistDialog
 from gnomemusic.windowplacement import WindowPlacement
@@ -59,9 +60,12 @@ class Window(Adw.ApplicationWindow):
     _navigation_view = Gtk.Template.Child()
     _overlay = Gtk.Template.Child()
     _player_toolbar = Gtk.Template.Child()
+    _player_view = Gtk.Template.Child()
     _stack = Gtk.Template.Child()
     _toast_overlay = Gtk.Template.Child()
     _queue_split = Gtk.Template.Child()
+    _library_split = Gtk.Template.Child()
+    _content_bin = Gtk.Template.Child()
 
     def __init__(self, app):
         """Initialize the main window.
@@ -75,7 +79,10 @@ class Window(Adw.ApplicationWindow):
         self.set_size_request(360, 294)
         WindowPlacement(self)
 
-        self._headerbar = HeaderBar(self._app)
+        self._headerbar = HeaderBar(
+            self._navigate, self._toggle_navigation, self._navigation_view.pop)
+        self._sidebar = NavigationSidebar(
+            app, self._navigate, self._toggle_navigation)
         self._status_navpage = StatusNavigationPage(app)
         self._playlist_dialog: Optional[PlaylistDialog] = None
 
@@ -94,29 +101,126 @@ class Window(Adw.ApplicationWindow):
         self._navigation_view.connect(
             'notify::visible-page', self._sync_sidebar)
         self._sync_sidebar()
+        self._queue_split.connect('notify::show-sidebar', self._sync_player_inset)
+        self._player_toolbar.connect('notify::compact', self._sync_player_inset)
+        self._player_toolbar.connect('notify::revealed', self._sync_player_inset)
         self._queue_split.bind_property(
             'show-sidebar', self._player_toolbar._queue_button, 'active',
             GObject.BindingFlags.BIDIRECTIONAL
             | GObject.BindingFlags.SYNC_CREATE)
+        # Keep the queue's original window breakpoint. Only the playback
+        # controls adapt to the space left after opening the library.
+        for width in (850, 760):
+            breakpoint = Adw.Breakpoint.new(
+                Adw.BreakpointCondition.parse(f'max-width: {width}px'))
+            breakpoint.add_setter(self._queue_split, 'collapsed', True)
+            if width == 760:
+                breakpoint.add_setter(self._library_split, 'collapsed', True)
+            self.add_breakpoint(breakpoint)
         breakpoint = Adw.Breakpoint.new(
-            Adw.BreakpointCondition.parse('max-width: 850px'))
-        breakpoint.add_setter(self._queue_split, 'collapsed', True)
-        breakpoint.add_setter(
-            self._player_toolbar._volume_control,
-            'visible-child-name', 'compact')
-        self.add_breakpoint(breakpoint)
-        compact = Adw.Breakpoint.new(
-            Adw.BreakpointCondition.parse('max-width: 600px'))
-        compact.add_setter(self._queue_split, 'collapsed', True)
-        compact.add_setter(
-            self._player_toolbar._volume_control,
-            'visible-child-name', 'compact')
-        compact.add_setter(self._player_toolbar._cover_image, 'visible', False)
-        compact.add_setter(
-            self._player_toolbar._title_label.get_parent(), 'visible', False)
-        compact.add_setter(self._switcher_bar, 'visible', False)
-        compact.add_setter(self._compact_navigation, 'visible', True)
-        self.add_breakpoint(compact)
+            Adw.BreakpointCondition.parse('max-width: 660px'))
+        breakpoint.add_setter(self._player_toolbar, 'compact', True)
+        self._content_bin.add_breakpoint(breakpoint)
+
+    def _sync_player_inset(self, *args):
+        # Let artwork scroll behind the floating player only on pages with
+        # an inset at the end of the scroll area. Keep the queue, reader,
+        # dialogs and timelines clear of the player.
+        page = self._navigation_view.props.visible_page
+        section = self._stack.props.visible_child_name
+        eligible = (page is self._main_navigation_page
+                    and section in ('home', 'radio'))
+        if page is self._main_navigation_page and section == 'library':
+            library = self.views[View.LIBRARY]
+            eligible = library._stack.props.visible_child_name != 'songs'
+        if page is not None and page is self._collection_pages.get('genres'):
+            eligible = True
+        floating = (eligible and self._player_toolbar.props.revealed
+                    and not self._player_toolbar.props.compact
+                    and not self._queue_split.props.show_sidebar)
+        self._player_view.props.extend_content_to_bottom_edge = floating
+        if floating:
+            self._player_view.add_css_class('floating')
+        else:
+            self._player_view.remove_css_class('floating')
+
+    def _toggle_navigation(self):
+        split = self._library_split
+        split.props.show_sidebar = not split.props.show_sidebar
+
+    def _restore_navigation(self, *args):
+        split = self._library_split
+        split.props.show_sidebar = (
+            not split.props.collapsed and
+            self._app.props.settings.get_boolean('show-navigation-sidebar'))
+
+    def _sidebar_changed(self, *args):
+        split = self._library_split
+        shown = split.props.show_sidebar
+        self._headerbar.show_pill(not shown)
+        settings = self._app.props.settings
+        if (not split.props.collapsed
+                and shown != settings.get_boolean('show-navigation-sidebar')):
+            settings.set_boolean('show-navigation-sidebar', shown)
+
+    def _sync_recent(self, *args):
+        # The smart playlists arrive after the first batch of songs.
+        core = self._app.props.coremodel
+        self._recent_playlist = next((
+            pl for pl in core.props.playlists_sort
+            if pl.props.tag_text == 'RECENTLY_ADDED'), None)
+        ready = core.props.songs_available and self._recent_playlist is not None
+        self._sidebar.set_recent_available(ready)
+
+    def _navigate(self, key):
+        if self._library_split.props.collapsed:
+            self._library_split.props.show_sidebar = False
+        if key in OFFLINE:
+            self._show_offline_view(key)
+        elif not self._app.props.coremodel.props.songs_available:
+            return
+        elif key == 'search':
+            if self._search.props.search_mode_active:
+                if self._navigation_view.props.visible_page != self._search_view:
+                    self._navigation_view.replace_with_tags(['searchview'])
+                self._search_view.focus_entry()
+            else:
+                self._search.props.search_mode_active = True
+        elif isinstance(key, str) and key != 'recent':
+            self.show_library(key)
+        else:
+            if key == 'recent':
+                key = self._recent_playlist
+                if key is None:
+                    return
+            self.show_library('playlists')
+            self.show_playlist(key)
+
+    def _sync_navigation(self, *args):
+        # Details retain the section they were opened from. Going back or
+        # following a Home shortcut updates both controls without navigating.
+        stack = self._navigation_view.get_navigation_stack()
+        key = self._stack.props.visible_child_name
+        if key == 'library':
+            section = self.views[View.LIBRARY]._stack.props.visible_child_name
+            key = 'playlists' if section == 'playlists' else 'favorite-' + section
+        for page in stack:
+            if page is self._status_navpage:
+                key = None
+            elif page.props.tag == 'searchview':
+                key = 'search'
+            elif hasattr(page.props, 'current_playlist'):
+                playlist = page.props.current_playlist
+                if playlist is not None:
+                    key = ('recent' if playlist.props.tag_text == 'RECENTLY_ADDED'
+                           else playlist)
+            else:
+                for name, collection in self._collection_pages.items():
+                    if collection == page:
+                        key = name
+        self._sync_player_inset()
+        self._sidebar.select(key)
+        self._headerbar.select(key, stack.get_n_items() > 1)
 
     def toggle_queue(self):
         split = self._queue_split
@@ -149,17 +253,19 @@ class Window(Adw.ApplicationWindow):
             section = {'favorite-songs': 'songs', 'favorite-albums': 'albums',
                        'favorite-genres': 'genres'}.get(name, name)
             self.views[View.LIBRARY].select(section)
-        elif name in ('albums', 'artists', 'genres'):
+        elif name in ('albums', 'artists', 'genres', 'songs'):
             if name not in self._collection_pages:
-                index = {'albums': View.ALBUM, 'artists': View.ARTIST,
-                         'genres': View.GENRE}[name]
-                if index == View.ARTIST and self.views[index] is None:
-                    self.views[index] = ArtistsView(self._app)
-                view = self.views[index]
-                toolbar = Adw.ToolbarView(content=view)
-                toolbar.add_top_bar(Adw.HeaderBar())
+                if name == 'songs':
+                    from gnomemusic.views.genresongsview import GenreSongsView
+                    view = GenreSongsView(self._app, self._library_browse)
+                else:
+                    index = {'albums': View.ALBUM, 'artists': View.ARTIST,
+                             'genres': View.GENRE}[name]
+                    if index == View.ARTIST and self.views[index] is None:
+                        self.views[index] = ArtistsView(self._app)
+                    view = self.views[index]
                 self._collection_pages[name] = Adw.NavigationPage(
-                    title=view.props.title, child=toolbar)
+                    title=view.props.title, child=view)
             self._navigation_view.push(self._collection_pages[name])
         else:
             self._stack.props.visible_child_name = name
@@ -217,27 +323,18 @@ class Window(Adw.ApplicationWindow):
         self._navigation_view.push(ArtistNavigationPage(self._app, artist))
 
     def _setup_view(self):
-        self._headerbar.props.stack = self._stack
         self._main_toolbar_view.add_top_bar(self._headerbar)
-        self._switcher_bar = Adw.ViewSwitcherBar(stack=self._stack)
-        self._headerbar._stack_switcher.bind_property(
-            'title-visible', self._switcher_bar, 'reveal',
-            GObject.BindingFlags.SYNC_CREATE)
-        self._main_toolbar_view.add_bottom_bar(self._switcher_bar)
-        # Library tabs do not fit side by side in a phone-sized window.
-        self._navigation_names = []
-        self._updating_navigation = False
-        self._compact_navigation = Gtk.DropDown(
-            visible=False, margin_start=12, margin_end=12,
-            margin_top=6, margin_bottom=6, tooltip_text=_('Library View'))
-        self._compact_navigation.connect(
-            'notify::selected', self._on_compact_navigation)
-        self._main_toolbar_view.add_bottom_bar(self._compact_navigation)
-
-        self._search.bind_property(
-            "search-mode-active", self._headerbar, "search-mode-active",
-            GObject.BindingFlags.BIDIRECTIONAL
-            | GObject.BindingFlags.SYNC_CREATE)
+        self._library_split.props.sidebar = self._sidebar
+        self._restore_navigation()
+        self._sidebar_changed()
+        self._library_split.connect('notify::collapsed', self._restore_navigation)
+        self._library_split.connect('notify::show-sidebar', self._sidebar_changed)
+        self._navigation_view.connect('notify::visible-page', self._sync_navigation)
+        self._headerbar.set_available(False)
+        self._sidebar.set_available(False)
+        connect_weak(self._app.props.coremodel.props.playlists_sort,
+                     'items-changed', self._sync_recent)
+        self._sync_recent()
 
         self._search.connect(
             "notify::search-mode-active", self._on_search_mode_changed)
@@ -257,7 +354,6 @@ class Window(Adw.ApplicationWindow):
         self._stack.connect(
             "notify::visible-child", self._on_stack_visible_child_changed)
 
-        self._headerbar.props.state = HeaderBar.State.MAIN
 
         self._app.props.coremodel.connect(
             "notify::songs-available", self._on_songs_available)
@@ -284,7 +380,8 @@ class Window(Adw.ApplicationWindow):
             statusnp.props.state = StatusNavigationPage.State.EMPTY
 
     def _on_search_mode_changed(self, search, value):
-        if self.views[View.ALBUM] is None:
+        if (self.views[View.ALBUM] is None
+                or not self._app.props.coremodel.props.songs_available):
             if self._search.props.search_mode_active:
                 self._search.props.search_mode_active = False
             return
@@ -298,8 +395,13 @@ class Window(Adw.ApplicationWindow):
             GLib.source_remove(self._startup_timeout_id)
             self._startup_timeout_id = 0
 
-        if self._app.props.coremodel.props.songs_available:
-            self._navigation_view.replace_with_tags(["mainview"])
+        available = self._app.props.coremodel.props.songs_available
+        self._sidebar.set_available(available)
+        self._headerbar.set_available(available)
+        self._sync_recent()
+        if available:
+            if self._navigation_view.props.visible_page == self._status_navpage:
+                self._navigation_view.replace_with_tags(['mainview'])
             self._switch_to_player_view()
         else:
             if not (self._is_main_view_active()
@@ -322,38 +424,13 @@ class Window(Adw.ApplicationWindow):
                 page = self._stack.add_titled(
                     view, view.props.name, view.props.title)
                 page.props.icon_name = view.props.icon_name
-        self._update_compact_navigation()
-        if self.views[View.ALBUM] is None:
-            self._headerbar.props.state = HeaderBar.State.MAIN
-            self._headerbar._search_button.props.sensitive = False
         self._navigation_view.replace_with_tags(['mainview'])
         self._stack.props.visible_child_name = name
 
     def _on_stack_visible_child_changed(self, klass, value):
         self.props.active_view = self._stack.props.visible_child
         self._sync_sidebar()
-        name = self._stack.props.visible_child_name
-        if name in self._navigation_names:
-            index = self._navigation_names.index(name)
-            if self._compact_navigation.props.selected != index:
-                self._compact_navigation.props.selected = index
-
-    def _update_compact_navigation(self):
-        pages = list(self._stack.get_pages())
-        self._navigation_names = [p.props.name for p in pages]
-        self._updating_navigation = True
-        self._navigation_titles = Gtk.StringList.new(
-            [p.props.title for p in pages])
-        self._compact_navigation.props.model = self._navigation_titles
-        self._updating_navigation = False
-        self._on_stack_visible_child_changed(None, None)
-
-    def _on_compact_navigation(self, *args):
-        index = self._compact_navigation.props.selected
-        if (not self._updating_navigation
-                and index < len(self._navigation_names)):
-            name = self._navigation_names[index]
-            self._stack.props.visible_child_name = name
+        self._sync_navigation()
 
     def _on_tracker_available(self, klass, value):
         new_state = self._app.props.coregrilo.props.tracker_available
@@ -369,7 +446,6 @@ class Window(Adw.ApplicationWindow):
         if self.views[View.ALBUM] is not None:
             return
 
-        self._headerbar.props.state = HeaderBar.State.MAIN
         self._library_browse = LibraryBrowse(self._app)
         self.views[View.HOME] = HomeView(self._app, self._library_browse)
         self.views[View.ALBUM] = AlbumsView(self._app)
@@ -402,7 +478,9 @@ class Window(Adw.ApplicationWindow):
                 self._stack.add_named(i, i.props.name)
         if previous_view in ('radio', 'audiobooks'):
             self._stack.props.visible_child_name = previous_view
-        self._update_compact_navigation()
+        self.views[View.LIBRARY]._stack.connect(
+            'notify::visible-child-name', self._sync_navigation)
+        self._sync_navigation()
 
     @GObject.Property(
         type=HeaderBar, default=None, flags=GObject.ParamFlags.READABLE)
@@ -452,18 +530,12 @@ class Window(Adw.ApplicationWindow):
             # Play next on Ctrl + N
             if keyval == Gdk.KEY_n:
                 self._player.next()
-            # Toggle repeat on Ctrl + R
-            if keyval == Gdk.KEY_r:
-                if self._player.props.repeat_mode == RepeatMode.SONG:
-                    self._player.props.repeat_mode = RepeatMode.NONE
-                else:
-                    self._player.props.repeat_mode = RepeatMode.SONG
-            # Toggle shuffle on Ctrl + S
-            if keyval == Gdk.KEY_s:
-                if self._player.props.repeat_mode == RepeatMode.SHUFFLE:
-                    self._player.props.repeat_mode = RepeatMode.NONE
-                else:
-                    self._player.props.repeat_mode = RepeatMode.SHUFFLE
+            if (not self._player.props.radio_mode
+                    and self._player.props.audiobook is None):
+                if keyval == Gdk.KEY_r:
+                    self._player.cycle_repeat()
+                if keyval == Gdk.KEY_s:
+                    self._player.toggle_shuffle()
         # Alt+<KEY>
         elif modifiers == alt_mask:
             # Headerbar switching
@@ -514,10 +586,9 @@ class Window(Adw.ApplicationWindow):
             self._search.props.search_mode_active = True
 
     def _switch_to_view(self, view_name: str) -> None:
-        """Switch the view switcher to another page"""
-        if (self._is_main_view_active()
+        if (self._app.props.coremodel.props.songs_available
                 and self._stack.get_child_by_name(view_name) is not None):
-            self._stack.props.visible_child_name = view_name
+            self.show_library(view_name)
 
     def _is_main_view_active(self) -> bool:
         """Returns True if the main (view switcher) navigation page

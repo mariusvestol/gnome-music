@@ -1,10 +1,13 @@
 """Run the real application without Tracker, then close its only window."""
 from pathlib import Path
+import os
 import sys
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+# Do not activate network discovery services on the user's desktop.
+os.environ['GRL_PLUGIN_LIST'] = 'grl-local-metadata'
 import test_queue_audio as fixture
 from gi.repository import Gdk, GLib, Gst
 
@@ -40,9 +43,25 @@ def check():
         window._on_key_press(None, Gdk.KEY_f, 0, Gdk.ModifierType.CONTROL_MASK)
         window._search.props.search_mode_active = True
         assert not window._search.props.search_mode_active
+        # Both navigation modes keep the same page, even without Tracker.
+        key = 'show-navigation-sidebar'
+        assert window._library_split.props.show_sidebar
+        assert not window._headerbar._buttons['search'].props.sensitive
+        window._sidebar.toggle.emit('clicked')
+        assert fixture.spin(2, lambda: window._headerbar.pill.props.child_revealed)
+        assert not app.props.settings.get_boolean(key)
+        assert window._stack.props.visible_child_name == 'radio'
+        window._headerbar.toggle.emit('clicked')
+        assert fixture.spin(2, lambda: not window._headerbar.pill.props.child_revealed)
+        assert app.props.settings.get_boolean(key)
         window.set_default_size(390, 650)
-        assert fixture.spin(2, lambda: window._compact_navigation.props.visible)
-        assert not window._switcher_bar.props.visible
+        assert fixture.spin(2, lambda: window._headerbar.pill.props.child_revealed)
+        assert not window._library_split.props.show_sidebar
+        window._headerbar.toggle.emit('clicked')
+        assert window._library_split.props.show_sidebar
+        window._sidebar._rows['radio'].activate()
+        assert fixture.spin(2, lambda: not window._library_split.props.show_sidebar)
+        assert app.props.settings.get_boolean(key)
         window.views[View.RADIO]._station_card.emit('clicked')
         assert window._stack.props.visible_child_name == 'radio'
         assert window.props.navigation_view.props.visible_page is window._main_navigation_page
@@ -54,6 +73,18 @@ def check():
         else:
             assert fixture.spin(6, lambda: player.props.state == Playback.PLAYING)
         assert not window.views[View.RADIO]._resume_button.props.visible
+        app.activate_action('mini-player', None)
+        mini = app._mini_player
+        assert fixture.spin(1, mini.get_mapped)
+        assert not mini._timeline.get_visible()
+        assert not mini._next.get_visible()
+        assert mini._live.get_visible() != offline
+        if not offline:
+            assert player.props.state == Playback.PLAYING
+            assert mini._play.props.icon_name == 'music-stop-symbolic'
+        app.activate_action('mini-player', None)
+        assert fixture.spin(1, window.get_mapped)
+        assert mini.get_application() is None
         volume = window._player_toolbar._volume_control
         volume._menu.popup()
         assert fixture.spin(1, volume._menu.props.popover.get_mapped)
@@ -65,7 +96,10 @@ def check():
         import traceback
         traceback.print_exc()
     finally:
-        window.close()
+        if app._mini_active():
+            app._mini_player.close()
+        else:
+            window.close()
     return GLib.SOURCE_REMOVE
 
 

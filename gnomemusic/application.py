@@ -63,6 +63,7 @@ class Application(Adw.Application):
 
         self._version = version
         self._window = None
+        self._mini_player = None
 
         self._log = MusicLogger()
         self._search = Search()
@@ -162,6 +163,8 @@ class Application(Adw.Application):
         action_entries = [
             ("about", self._about, None),
             ("queue", self._toggle_queue, ("app.queue", ["<Ctrl>j"])),
+            ("mini-player", self._toggle_mini_player,
+                ("app.mini-player", ["<Ctrl>m"])),
             ("sound", self._preferences_dialog, None),
             ("preferences", self._preferences_dialog,
                 ("app.preferences", ["<Ctrl>comma"])),
@@ -176,7 +179,42 @@ class Application(Adw.Application):
             if accel is not None:
                 self.set_accels_for_action(*accel)
 
+        self._player.connect("song-changed", self._sync_mini_action)
+        self._player.connect("queue-changed", self._sync_mini_action)
+        self._sync_mini_action()
+
+    def _sync_mini_action(self, *args):
+        player = self._player.props
+        self.lookup_action("mini-player").set_enabled(
+            self._mini_active() or player.current_song is not None
+            or player.radio_mode or player.audiobook is not None)
+
+    def _mini_active(self):
+        return self._mini_player is not None and self._mini_player.get_visible()
+
+    def _toggle_mini_player(self, *args):
+        if self._mini_active():
+            self._show_main()
+            return
+        if self._window is None or self._window.get_visible_dialog():
+            return
+        if self._mini_player is None:
+            from gnomemusic.widgets.miniplayer import MiniPlayer
+            self._mini_player = MiniPlayer(self._window)
+        self._mini_player.open(self)
+        self._window.set_visible(False)
+
+    def _show_main(self):
+        if self._mini_active():
+            self._mini_player.dismiss()
+            self._sync_mini_action()
+        self._window.present()
+
     def _toggle_queue(self, action, param):
+        if self._mini_active():
+            self._show_main()
+            self._window._queue_split.props.show_sidebar = True
+            return
         self._window.toggle_queue()
 
     def _help(self, action: Gio.Action, param: Optional[GLib.Variant]) -> None:
@@ -194,6 +232,8 @@ class Application(Adw.Application):
     def _preferences_dialog(
             self, action: Gio.SimpleAction,
             param_type: GLib.VariantType) -> None:
+        if self._mini_active():
+            self._show_main()
         pref_dialog = PreferencesDialog(self)
         pref_dialog.present(self._window)
 
@@ -206,6 +246,10 @@ class Application(Adw.Application):
         self._set_actions()
 
     def do_shutdown(self):
+        if self._mini_player:
+            if self._mini_active():
+                self._mini_player.dismiss()
+            self._mini_player.destroy()
         self._player.close()
         if self._window and self._window._library_browse:
             self._window._library_browse.close()
@@ -213,6 +257,8 @@ class Application(Adw.Application):
         Adw.Application.do_shutdown(self)
 
     def _quit(self, action=None, param=None):
+        if self._mini_active():
+            self._mini_player.dismiss()
         self._player.stop()
         self._window.destroy()
 
@@ -228,4 +274,4 @@ class Application(Adw.Application):
                 self._window.get_style_context().add_class('devel')
             MPRIS(self)
 
-        self._window.present()
+        self._show_main()

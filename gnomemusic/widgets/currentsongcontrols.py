@@ -11,7 +11,8 @@ from gnomemusic.widgets.startoggle import StarToggle
 class CurrentSongControls(Gtk.Box):
     """Star and song menu shared by the player bar and Now Playing row."""
 
-    def __init__(self, application, position=Gtk.PositionType.BOTTOM):
+    def __init__(self, application, position=Gtk.PositionType.BOTTOM, *,
+                 menu_first=False):
         super().__init__(spacing=0, valign=Gtk.Align.CENTER)
         self._application = application
         self._player = application.props.player
@@ -22,10 +23,14 @@ class CurrentSongControls(Gtk.Box):
         self._star = StarToggle()
         self.append(self._star)
         self._menu_button = Gtk.MenuButton(
-            icon_name='view-more-symbolic',
+            icon_name=('music-options-symbolic' if menu_first
+                       else 'view-more-symbolic'),
             tooltip_text=_('Song Options'))
         self._menu_button.add_css_class('flat')
-        self.append(self._menu_button)
+        if menu_first:
+            self.prepend(self._menu_button)
+        else:
+            self.append(self._menu_button)
         self.connect('map', self._position_menu)
         self._player.connect('song-changed', self._update_song)
         self._player.connect('queue-changed', self._update_song)
@@ -68,10 +73,16 @@ class CurrentSongControls(Gtk.Box):
     def add_context_menu(self, widget):
         click = Gtk.GestureClick(button=3)
         click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        click.connect('pressed', self._claim_right_click)
         click.connect('released', self._on_right_click)
         widget.add_controller(click)
 
-    def _on_right_click(self, gesture, presses, x, y):
+    def _claim_right_click(self, gesture, presses, x, y):
+        # Keep the toolbar's window menu from taking the press. Open the
+        # popover on release so GTK finishes the click on the same surface.
         if self._song is not None:
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+
+    def _on_right_click(self, gesture, presses, x, y):
+        if self._song is not None:
             self._menu_button.popup()

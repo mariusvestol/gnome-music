@@ -84,7 +84,8 @@ class HomeView(Adw.Bin):
         self._window = application.props.window
         self._core = application.props.coremodel
         self._contents = {}
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=28,
+        body = Gtk.Box(css_classes=['player-inset'],
+                       orientation=Gtk.Orientation.VERTICAL, spacing=28,
                        margin_top=28, margin_bottom=36,
                        margin_start=24, margin_end=24)
         heading = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)

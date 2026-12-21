@@ -103,6 +103,18 @@ class VolumeTests(unittest.TestCase):
         self.player.play()
         self.assertAlmostEqual(self.player._gst_player._active._player.props.volume, .3)
 
+    def test_volume_popover_has_vertical_slider_above_mute(self):
+        controls = VolumeControl(self.player)
+        popover = controls._menu.props.popover
+        slider = controls._scales[1]
+        self.assertEqual(slider.get_orientation(), Gtk.Orientation.VERTICAL)
+        self.assertTrue(slider.get_inverted())
+        self.assertEqual(list(popover.get_child()), [slider, controls._buttons[1]])
+        controls.mini_controls()
+        for scale in (controls._scales[0], controls._scales[2]):
+            self.assertEqual(scale.get_orientation(), Gtk.Orientation.HORIZONTAL)
+            self.assertFalse(scale.get_inverted())
+
     def test_inline_popover_and_mpris_share_volume_and_restore_after_mute(self):
         controls = VolumeControl(self.player)
         host = Gtk.Window(child=controls)

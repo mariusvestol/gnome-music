@@ -1,215 +1,225 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <interface>
-  <requires lib="gtk" version="4.0"/>
-  <template class="PlayerToolbar" parent="GtkActionBar">
-    <property name="focusable">False</property>
-    <property name="revealed">False</property>
+  <template class="PlayerToolbar" parent="AdwBin">
     <child>
-      <object class="GtkBox" id="_song_info_box">
-        <property name="focusable">False</property>
-        <property name="halign">center</property>
-        <property name="has_tooltip">True</property>
-        <property name="valign">center</property>
-        <property name="spacing">8</property>
-        <property name="margin-bottom">6</property>
-        <property name="margin-end">6</property>
-        <property name="margin-start">6</property>
-        <property name="margin-top">6</property>
-        <signal name="query-tooltip" handler="_on_tooltip_query"/>
+      <object class="GtkRevealer" id="_revealer">
+        <property name="transition-type">slide-up</property>
         <child>
-          <object class="GtkImage" id="_cover_image">
-          </object>
-        </child>
-        <child>
-          <object class="GtkBox" id="nowplaying_labels">
-            <property name="focusable">False</property>
-            <property name="halign">center</property>
-            <property name="valign">center</property>
+          <object class="GtkBox" id="_layout">
             <property name="orientation">vertical</property>
-            <property name="homogeneous">True</property>
-            <property name="spacing">3</property>
-            <child>
-              <object class="GtkLabel" id="_title_label">
-                <property name="focusable">False</property>
-                <property name="halign">start</property>
-                <property name="ellipsize">middle</property>
-                <property name="width_chars">10</property>
-                <property name="max_width_chars">28</property>
-                <attributes>
-                  <attribute name="weight" value="bold" />
-                </attributes>
-              </object>
-            </child>
-            <child>
-              <object class="GtkLabel" id="_artist_label">
-                <property name="focusable">False</property>
-                <property name="halign">start</property>
-                <property name="ellipsize">middle</property>
-                <property name="max_width_chars">28</property>
-              </object>
-            </child>
-          </object>
-        </child>
-      </object>
-    </child>
-    <child type="center">
-      <object class="GtkBox" id="_buttons_and_scale">
-        <property name="hexpand">True</property>
-        <property name="orientation">vertical</property>
-        <property name="focusable">False</property>
-        <property name="margin-bottom">6</property>
-        <property name="margin-end">6</property>
-        <property name="margin-start">6</property>
-        <property name="margin-top">6</property>
-        <child>
-          <object class="GtkBox" id="buttons">
-            <property name="focusable">False</property>
-            <property name="halign">center</property>
-            <property name="spacing">12</property>
-            <child>
-              <object class="GtkButton" id="_prev_button">
-                <property name="sensitive">False</property>
-                <property name="focusable">True</property>
-                <property name="receives_default">True</property>
-                <property name="icon_name">media-skip-backward-symbolic</property>
-                <property name="tooltip_text" translatable="yes">Previous</property>
-                <property name="valign">center</property>
-                <signal name="clicked" handler="_on_prev_button_clicked" swapped="no"/>
-                <style>
-                  <class name="circular"/>
-                </style>
-              </object>
-            </child>
-            <child>
-              <object class="GtkButton" id="_play_button">
-                <property name="sensitive">False</property>
-                <property name="focusable">True</property>
-                <property name="receives_default">True</property>
-                <property name="tooltip_text" translatable="yes">Play</property>
-                <signal name="clicked" handler="_on_play_button_clicked" swapped="no"/>
-                <style>
-                  <class name="pill"/>
-                </style>
-                <child>
-                  <object class="GtkImage" id="_play_pause_image">
-                    <property name="icon_name">media-playback-start-symbolic</property>
-                    <property name="icon_size">2</property>
-                  </object>
-                </child>
-              </object>
-            </child>
-            <child>
-              <object class="GtkButton" id="_next_button">
-                <property name="sensitive">False</property>
-                <property name="focusable">True</property>
-                <property name="receives_default">True</property>
-                <property name="icon_name">media-skip-forward-symbolic</property>
-                <property name="tooltip_text" translatable="yes">Next</property>
-                <property name="valign">center</property>
-                <signal name="clicked" handler="_on_next_button_clicked" swapped="no"/>
-                <style>
-                  <class name="circular"/>
-                </style>
-              </object>
-            </child>
-          </object>
-        </child>
-        <child>
-          <object class="AdwClamp">
-            <property name="maximum-size">1000</property>
-            <child>
-              <object class="GtkBox" id="scale_and_timer">
-                <property name="orientation">horizontal</property>
-                <property name="focusable">False</property>
-                <property name="margin_top">12</property>
-                <child>
-                  <object class="GtkLabel" id="_progress_time_label">
-                    <property name="focusable">False</property>
-                    <property name="halign">start</property>
-                    <property name="valign">center</property>
-                    <property name="label">0∶00</property>
-                    <attributes>
-                      <attribute name="font-features" value="tnum=1"/>
-                    </attributes>
-                  </object>
-                </child>
-                <child>
-                  <object class="SmoothScale" id="_progress_scale">
-                    <property name="focusable">True</property>
-                    <property name="valign">center</property>
-                    <property name="hexpand">True</property>
-                    <property name="draw_value">False</property>
-                    <signal name = "value-changed" handler="_on_progress_value_changed" swapped="no"/>
-                    <style>
-                      <class name="smooth-scale"/>
-                    </style>
-                  </object>
-                </child>
-                <child>
-                  <object class="GtkLabel" id="_duration_label">
-                    <property name="focusable">False</property>
-                    <property name="halign">start</property>
-                    <property name="valign">center</property>
-                    <property name="label">0∶00</property>
-                    <attributes>
-                      <attribute name="font-features" value="tnum=1"/>
-                    </attributes>
-                  </object>
-                </child>
-              </object>
-            </child>
-          </object>
-        </child>
-      </object>
-    </child>
-    <child type="end">
-      <object class="GtkBox" id="_menu_box">
-        <property name="height_request">34</property>
-        <property name="focusable">False</property>
-        <property name="halign">end</property>
-        <property name="valign">center</property>
-        <property name="margin-bottom">6</property>
-        <property name="margin-end">6</property>
-        <property name="margin-start">6</property>
-        <property name="margin-top">6</property>
-        <child>
-          <object class="GtkButton">
-            <property name="icon-name">emblem-system-symbolic</property>
-            <property name="tooltip-text" translatable="yes">Settings</property>
-            <property name="action-name">app.preferences</property>
-            <style><class name="flat"/></style>
-          </object>
-        </child>
-        <child>
-          <object class="GtkToggleButton" id="_queue_button">
-            <property name="icon-name">view-list-symbolic</property>
-            <property name="tooltip-text" translatable="yes">Up Next</property>
-            <style><class name="flat"/></style>
-          </object>
-        </child>
-        <child>
-          <object class="GtkMenuButton" id="_repeat_menu_button">
-            <property name="focusable">True</property>
-            <property name="receives_default">True</property>
             <style>
-              <class name="flat"/>
+              <class name="player-capsule" />
             </style>
             <child>
-              <object class="GtkBox" id="replayBox">
-                <property name="focusable">False</property>
-                <property name="spacing">6</property>
+              <object class="GtkBox" id="_row">
                 <child>
-                  <object class="GtkImage" id="_repeat_image">
-                    <property name="focusable">False</property>
-                    <property name="icon_name">media-playlist-consecutive-symbolic</property>
-                    <property name="icon_size">1</property>
+                  <object class="GtkBox" id="_song_info_box">
+                    <property name="spacing">10</property>
+                    <property name="hexpand">true</property>
+                    <property name="valign">center</property>
+                    <property name="has-tooltip">true</property>
+                    <style>
+                      <class name="player-info" />
+                    </style>
+                    <signal name="query-tooltip" handler="_on_tooltip_query" />
+                    <child>
+                      <object class="GtkButton" id="_cover_button">
+                        <property name="valign">center</property>
+                        <property name="sensitive">false</property>
+                        <accessibility>
+                          <property name="label" translatable="yes">Go to Album</property>
+                        </accessibility>
+                        <style>
+                          <class name="flat" />
+                          <class name="player-cover" />
+                        </style>
+                        <child>
+                          <object class="GtkImage" id="_cover_image">
+                            <property name="pixel-size">36</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkBox">
+                        <property name="orientation">vertical</property>
+                        <property name="valign">center</property>
+                        <property name="hexpand">true</property>
+                        <child>
+                          <object class="GtkBox" id="_metadata">
+                            <property name="spacing">7</property>
+                            <child>
+                              <object class="GtkLabel" id="_title_label">
+                                <property name="ellipsize">end</property>
+                                <property name="xalign">0</property>
+                                <style>
+                                  <class name="heading" />
+                                </style>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkLabel" id="_artist_label">
+                                <property name="ellipsize">end</property>
+                                <property name="xalign">0</property>
+                                <style>
+                                  <class name="dim-label" />
+                                </style>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkBox" id="scale_and_timer">
+                            <property name="spacing">4</property>
+                            <style>
+                              <class name="player-timeline" />
+                            </style>
+                            <child>
+                              <object class="GtkLabel" id="_progress_time_label">
+                                <property name="focusable">False</property>
+                                <property name="halign">start</property>
+                                <property name="valign">center</property>
+                                <property name="label">0∶00</property>
+                                <attributes>
+                                  <attribute name="font-features" value="tnum=1" />
+                                </attributes>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="SmoothScale" id="_progress_scale">
+                                <property name="focusable">True</property>
+                                <property name="valign">center</property>
+                                <property name="hexpand">True</property>
+                                <property name="draw_value">False</property>
+                                <signal name="value-changed" handler="_on_progress_value_changed" swapped="no" />
+                                <style>
+                                  <class name="smooth-scale" />
+                                </style>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkLabel" id="_duration_label">
+                                <property name="focusable">False</property>
+                                <property name="halign">start</property>
+                                <property name="valign">center</property>
+                                <property name="label">0∶00</property>
+                                <attributes>
+                                  <attribute name="font-features" value="tnum=1" />
+                                </attributes>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
                   </object>
                 </child>
                 <child>
-                  <object class="GtkImage" id="downArrow">
-                    <property name="focusable">False</property>
-                    <property name="icon_name">pan-down-symbolic</property>
-                    <property name="icon_size">1</property>
+                  <object class="GtkBox" id="buttons">
+                    <property name="valign">center</property>
+                    <style>
+                      <class name="transport" />
+                    </style>
+                    <child>
+                      <object class="GtkToggleButton" id="_shuffle_button">
+                        <property name="icon-name">music-shuffle-symbolic</property>
+                        <property name="valign">center</property>
+                        <style>
+                          <class name="flat" />
+                          <class name="playback-mode" />
+                        </style>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkButton" id="_prev_button">
+                        <property name="sensitive">False</property>
+                        <property name="focusable">True</property>
+                        <property name="receives_default">True</property>
+                        <property name="icon_name">music-previous-symbolic</property>
+                        <property name="tooltip_text" translatable="yes">Previous</property>
+                        <property name="valign">center</property>
+                        <signal name="clicked" handler="_on_prev_button_clicked" swapped="no" />
+                        <style>
+                          <class name="flat" />
+                        </style>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkButton" id="_play_button">
+                        <property name="sensitive">False</property>
+                        <property name="focusable">True</property>
+                        <property name="receives_default">True</property>
+                        <property name="tooltip_text" translatable="yes">Play</property>
+                        <signal name="clicked" handler="_on_play_button_clicked" swapped="no" />
+                        <style>
+                          <class name="flat" />
+                        </style>
+                        <child>
+                          <object class="GtkImage" id="_play_pause_image">
+                            <property name="icon_name">music-play-symbolic</property>
+                            <property name="pixel-size">23</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkButton" id="_next_button">
+                        <property name="sensitive">False</property>
+                        <property name="focusable">True</property>
+                        <property name="receives_default">True</property>
+                        <property name="icon_name">music-next-symbolic</property>
+                        <property name="tooltip_text" translatable="yes">Next</property>
+                        <property name="valign">center</property>
+                        <signal name="clicked" handler="_on_next_button_clicked" swapped="no" />
+                        <style>
+                          <class name="flat" />
+                        </style>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkToggleButton" id="_repeat_button">
+                        <property name="icon-name">music-repeat-symbolic</property>
+                        <property name="valign">center</property>
+                        <style>
+                          <class name="flat" />
+                          <class name="playback-mode" />
+                        </style>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkBox" id="_actions_area">
+                    <property name="hexpand">true</property>
+                    <child>
+                      <object class="GtkBox" id="_menu_box">
+                        <property name="valign">center</property>
+                        <property name="halign">end</property>
+                        <property name="hexpand">true</property>
+                        <style>
+                          <class name="player-actions" />
+                        </style>
+                        <child>
+                          <object class="GtkButton" id="_mini_button">
+                            <property name="icon-name">music-mini-symbolic</property>
+                            <property name="tooltip-text" translatable="yes">MiniPlayer (Ctrl+M)</property>
+                            <property name="action-name">app.mini-player</property>
+                            <style>
+                              <class name="flat" />
+                            </style>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkToggleButton" id="_queue_button">
+                            <property name="icon-name">music-queue-symbolic</property>
+                            <property name="tooltip-text" translatable="yes">Up Next</property>
+                            <style>
+                              <class name="flat" />
+                            </style>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
                   </object>
                 </child>
               </object>

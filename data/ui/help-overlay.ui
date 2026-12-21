@@ -40,6 +40,12 @@
             <property name="title" translatable="yes" context="shortcut window">Playback</property>
             <child>
               <object class="GtkShortcutsShortcut">
+                <property name="title" translatable="yes" context="shortcut window">Toggle MiniPlayer</property>
+                <property name="action-name">app.mini-player</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
                 <property name="title" translatable="yes" context="shortcut window">Play/Pause</property>
                 <property name="accelerator">&lt;Ctrl&gt;space</property>
               </object>

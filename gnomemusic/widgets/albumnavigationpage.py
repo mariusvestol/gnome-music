@@ -21,7 +21,6 @@ class AlbumNavigationPage(Adw.NavigationPage):
     __gtype_name__ = "AlbumNavigationPage"
 
     _album_scrolled_window = Gtk.Template.Child()
-    _page_title = Gtk.Template.Child()
 
     show_artist_label = GObject.Property(type=bool, default=True)
 
@@ -36,8 +35,7 @@ class AlbumNavigationPage(Adw.NavigationPage):
         self._application = application
         self._corealbum = corealbum
 
-        self._page_title.props.title = self._corealbum.props.title
-        self._page_title.props.subtitle = self._corealbum.props.artist
+        self.props.title = self._corealbum.props.title
 
         album_widget = AlbumWidget(self._application)
         album_widget.props.corealbum = self._corealbum

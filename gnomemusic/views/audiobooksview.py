@@ -16,6 +16,28 @@ from gnomemusic.gstplayer import Playback
 from gnomemusic.widgets.readerscroll import ReaderScroll
 
 
+def read_book_text(book, path, done):
+    """Validate a local transcript off the UI thread for either player."""
+    cancel = Gio.Cancellable()
+    result = []
+
+    def worker(task, source, data, cancellable):
+        try:
+            transcript = load_transcript(path)
+            check_audio_match(Path(book.audio), path, transcript)
+            result.append((transcript, None))
+        except (OSError, ValueError, RecursionError) as error:
+            result.append((None, str(error)))
+        task.return_boolean(True)
+
+    def complete(source, task, data):
+        if not cancel.is_cancelled():
+            done(*result[0])
+
+    Gio.Task.new(None, cancel, complete, None).run_in_thread(worker)
+    return cancel
+
+
 class BookEntry(GObject.GObject):
     def __init__(self, book):
         super().__init__()
@@ -76,7 +98,6 @@ class AudiobooksView(Adw.Bin):
         self._text_notice = ''
         self._timer = 0
         self._job = None
-        self._job_serial = 0
         self._built = False
         self._folder_library = None
         self._stack = Gtk.Stack()
@@ -231,32 +252,7 @@ class AudiobooksView(Adw.Bin):
     def _toast(self, message):
         self._app.props.window.show_toast(message)
 
-    def _run_job(self, work, done):
-        self._cancel_job()
-        self._job = Gio.Cancellable()
-        serial = self._job_serial
-        result = []
-
-        def worker(task, source, data, cancellable):
-            try:
-                value = work()
-                result.append((value, None))
-            except (OSError, ValueError, RecursionError) as error:
-                result.append((None, str(error)))
-            task.return_boolean(True)
-
-        def complete(source, task, data):
-            if serial != self._job_serial:
-                return
-            self._job = None
-            value, error = result[0]
-            done(value, error)
-
-        task = Gio.Task.new(None, self._job, complete, None)
-        task.run_in_thread(worker)
-
     def _cancel_job(self):
-        self._job_serial += 1
         if self._job:
             self._job.cancel()
             self._job = None
@@ -285,12 +281,8 @@ class AudiobooksView(Adw.Bin):
         book = self._book
         self._update_notice(_('Loading text…'))
 
-        def work():
-            transcript = load_transcript(path)
-            check_audio_match(Path(book.audio), path, transcript)
-            return transcript
-
         def done(transcript, error):
+            self._job = None
             if self._book is not book:
                 return
             self._update_notice(
@@ -300,7 +292,8 @@ class AudiobooksView(Adw.Bin):
                 return
             self._set_transcript(transcript)
 
-        self._run_job(work, done)
+        self._cancel_job()
+        self._job = read_book_text(book, path, done)
 
     def _set_transcript(self, transcript):
         self._transcript = transcript
@@ -349,6 +342,10 @@ class AudiobooksView(Adw.Bin):
     @property
     def book(self):
         return self._book
+
+    @property
+    def transcript(self):
+        return self._transcript
 
     @property
     def chapters(self):

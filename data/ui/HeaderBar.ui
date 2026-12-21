@@ -2,24 +2,29 @@
 <interface>
   <template class="HeaderBar" parent="AdwBin">
     <child>
-      <object class="AdwHeaderBar" id="_headerbar">
-        <property name="vexpand">False</property>
-        <child type="end">
-          <object class="GtkMenuButton" id="_menu_button">
-            <property name="valign">center</property>
-            <property name="sensitive">True</property>
-            <property name="icon-name">open-menu-symbolic</property>
-            <property name="menu-model">_primary_menu</property>
-            <property name="primary">True</property>
-            <property name="tooltip_text" translatable="yes">Menu</property>
-          </object>
-        </child>
-        <child type="start">
-          <object class="GtkToggleButton" id="_search_button">
-            <property name="valign">center</property>
-            <property name="sensitive">True</property>
-            <property name="icon-name">edit-find-symbolic</property>
-            <property name="tooltip_text" translatable="yes">Search</property>
+      <object class="AdwBreakpointBin" id="_header_bin">
+        <property name="width-request">230</property>
+        <property name="height-request">48</property>
+        <child>
+          <object class="AdwHeaderBar" id="_headerbar">
+            <property name="vexpand">False</property>
+            <child type="end">
+              <object class="GtkMenuButton" id="_menu_button">
+                <property name="valign">center</property>
+                <property name="sensitive">True</property>
+                <property name="icon-name">open-menu-symbolic</property>
+                <property name="menu-model">_primary_menu</property>
+                <property name="primary">True</property>
+                <property name="tooltip_text" translatable="yes">Menu</property>
+              </object>
+            </child>
+            <child type="start">
+              <object class="GtkButton" id="_back_button">
+                <property name="icon-name">go-previous-symbolic</property>
+                <property name="tooltip-text" translatable="yes">Back</property>
+                <property name="visible">false</property>
+              </object>
+            </child>
           </object>
         </child>
       </object>
@@ -30,6 +35,10 @@
       <item>
         <attribute name="label" translatable="true">Up Next</attribute>
         <attribute name="action">app.queue</attribute>
+      </item>
+      <item>
+        <attribute name="label" translatable="true">MiniPlayer</attribute>
+        <attribute name="action">app.mini-player</attribute>
       </item>
       <item>
         <attribute name="label" translatable="true">Settings</attribute>

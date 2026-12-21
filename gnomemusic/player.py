@@ -26,7 +26,6 @@ from __future__ import annotations
 from enum import Enum, IntEnum
 from gettext import gettext as _
 import time
-import typing
 
 import gi
 gi.require_version('GstPbutils', '1.0')
@@ -40,27 +39,27 @@ from gnomemusic.widgets.songwidget import SongWidget
 
 
 class RepeatMode(Enum):
-    """Enum for player repeat mode"""
+    """Persist shuffle and repeat together, retaining the four old values."""
+    NONE = 0
+    SONG = 1
+    ALL = 2
+    SHUFFLE = 3
+    SHUFFLE_SONG = 4
+    SHUFFLE_ALL = 5
 
-    # Translators: "shuffle" causes tracks to play in random order.
-    NONE = 0, "media-playlist-consecutive-symbolic", _("Shuffle/Repeat Off")
-    SONG = 1, "media-playlist-repeat-song-symbolic", _("Repeat Song")
-    ALL = 2, "media-playlist-repeat-symbolic", _("Repeat All")
-    SHUFFLE = 3, "media-playlist-shuffle-symbolic", _("Shuffle")
+    @property
+    def shuffled(self):
+        return self.value >= RepeatMode.SHUFFLE.value
 
-    # The type checking is necessary to avoid false positives
-    # See: https://github.com/python/mypy/issues/1021
-    if typing.TYPE_CHECKING:
-        icon: str
-        label: str
+    @property
+    def loop(self):
+        return RepeatMode(self.value % 3)
 
-    def __new__(
-            cls, value: int, icon: str = "", label: str = "") -> "RepeatMode":
-        obj = object.__new__(cls)
-        obj._value_ = value
-        obj.icon = icon
-        obj.label = label
-        return obj
+    def with_shuffle(self, enabled):
+        return RepeatMode(self.loop.value + (3 if enabled else 0))
+
+    def with_loop(self, mode):
+        return mode.with_shuffle(self.shuffled)
 
 
 class PlayerPlaylist(GObject.GObject):
@@ -396,7 +395,7 @@ class Player(GObject.GObject):
         self._settings.connect("changed::repeat", self._on_repeat_mode_changed)
 
         self._repeat = RepeatMode(self._settings.get_enum("repeat"))
-        self._playlist.props.repeat_mode = self._repeat
+        self._playlist.props.repeat_mode = self._repeat.loop
 
         self._new_clock = True
 
@@ -611,7 +610,7 @@ class Player(GObject.GObject):
                   if id(song) not in manual]
         if not source and not self._manual_queue:
             return None
-        if self.props.repeat_mode == RepeatMode.SHUFFLE:
+        if self.props.repeat_mode.shuffled:
             # A library Play starts a fresh, complete pass. Queue activation,
             # pause/resume and Next never enter this path.
             self._source_order = {id(song): i for i, song in enumerate(source)}
@@ -855,7 +854,7 @@ class Player(GObject.GObject):
             return
         current_song.props.validation = CoreSong.Validation.FAILED
         if (self.has_next
-                and self.props.repeat_mode != RepeatMode.SONG):
+                and self.props.repeat_mode.loop != RepeatMode.SONG):
             self.next()
 
     def _on_stream_start(self, klass):
@@ -920,7 +919,7 @@ class Player(GObject.GObject):
 
         if (coresong is not None
                 and coresong.props.validation == CoreSong.Validation.FAILED
-                and self.props.repeat_mode != RepeatMode.SONG):
+                and self.props.repeat_mode.loop != RepeatMode.SONG):
             self._on_error()
             return
 
@@ -1038,15 +1037,24 @@ class Player(GObject.GObject):
 
         previous = self._repeat
         self._repeat = mode
-        self._playlist.props.repeat_mode = mode
+        self._playlist.props.repeat_mode = mode.loop
         self._settings.set_enum("repeat", mode.value)
         # Changing the next-track policy invalidates any native preloading.
         self._gst_player.cancel_transition()
         self._on_transition_cancelled(self._gst_player)
-        if mode == RepeatMode.SHUFFLE:
-            self._change_shuffle(True)
-        elif previous == RepeatMode.SHUFFLE:
-            self._change_shuffle(False)
+        if previous.shuffled != mode.shuffled:
+            self._change_shuffle(mode.shuffled)
+
+    def toggle_shuffle(self):
+        mode = self.props.repeat_mode
+        self.props.repeat_mode = mode.with_shuffle(not mode.shuffled)
+
+    def cycle_repeat(self):
+        mode = self.props.repeat_mode
+        following = {RepeatMode.NONE: RepeatMode.ALL,
+                     RepeatMode.ALL: RepeatMode.SONG,
+                     RepeatMode.SONG: RepeatMode.NONE}
+        self.props.repeat_mode = mode.with_loop(following[mode.loop])
 
     @GObject.Property(type=int, default=0, flags=GObject.ParamFlags.READABLE)
     def position(self):

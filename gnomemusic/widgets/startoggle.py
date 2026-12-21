@@ -30,7 +30,7 @@ class StarToggle(Gtk.ToggleButton):
         """Update the widget depending on the state."""
         starred: bool = self.props.active
         self.props.icon_name = (
-            "starred-symbolic" if starred else "non-starred-symbolic")
+            "music-starred-symbolic" if starred else "music-star-symbolic")
         # TRANSLATORS: These are verbs, to (un)mark something as a
         # favorite.
         self.props.tooltip_text = _("Unstar") if starred else _("Star")
