@@ -591,6 +591,37 @@ mod tests {
     }
 
     #[test]
+    fn playback_bar_shows_the_space_action() {
+        let mut app = library();
+        app.state.title = "Été".into();
+        for (width, height) in [(34, 9), (77, 19)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            for (kind, state, icon, action) in [
+                ("Songs", "PLAYING", "Ⅱ", "Pause"),
+                ("Songs", "PAUSED", "▶", "Play"),
+                ("Songs", "STOPPED", "▶", "Play"),
+                ("Audiobooks", "PLAYING", "Ⅱ", "Pause"),
+                ("Radio", "PLAYING", "■", "Stop"),
+                ("Radio", "STOPPED", "▶", "Play"),
+            ] {
+                app.state.kind = kind.into();
+                app.state.state = state.into();
+                let frame = terminal.draw(|f| crate::ui::draw(f, &mut app)).unwrap();
+                let x = if width >= 76 { 2 } else { 1 };
+                let y = height - if height >= 16 { 4 } else { 3 };
+                assert_eq!(frame.buffer[(x, y)].symbol(), icon, "{kind} {state}");
+                if width == 77 {
+                    let hint: String = (0..width)
+                        .map(|i| frame.buffer[(i, height - 1)].symbol())
+                        .collect();
+                    assert!(hint.contains(&format!("Space  {action}")));
+                    assert!(hint.trim_end().ends_with("q  Quit"));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn narrow_wide_and_resize() {
         let mut a = library();
         a.state.duration = 42_000.;

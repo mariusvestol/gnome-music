@@ -279,11 +279,13 @@ fn playback(f: &mut Frame, app: &App, area: Rect, c: &Theme) {
             area,
         );
     }
-    let status = match state.state.as_str() {
-        "PLAYING" => "▶",
-        "PAUSED" => "Ⅱ",
-        "LOADING" => "…",
-        _ => "■",
+    // The footer shows what Space does. The track list marks the current state.
+    let (icon, action) = match (state.kind.as_str(), state.state.as_str()) {
+        ("Radio", "PLAYING") => ("■", "Stop"),
+        (_, "PLAYING") => ("Ⅱ", "Pause"),
+        ("Radio", "LOADING") => ("…", "Stop"),
+        (_, "LOADING") => ("…", "Play"),
+        _ => ("▶", "Play"),
     };
     let title = if state.title.is_empty() {
         "Music"
@@ -324,7 +326,7 @@ fn playback(f: &mut Frame, app: &App, area: Rect, c: &Theme) {
     );
     let info = Line::from(right);
     let width = area.width.saturating_sub(info.width() as u16 + 1);
-    let mut current = vec![format!("{status}  ").fg(c.accent), title.bold()];
+    let mut current = vec![format!("{icon}  ").fg(c.accent), title.bold()];
     if state.favorite {
         current.push(" ★".fg(c.accent));
     }
@@ -363,6 +365,7 @@ fn playback(f: &mut Frame, app: &App, area: Rect, c: &Theme) {
         ]),
         Rect::new(area.x, y + 1, area.width, 1),
     );
+    let shortcuts;
     let hint = if let Some((msg, _)) = &app.notice {
         msg.as_str()
     } else if app.search {
@@ -376,7 +379,10 @@ fn playback(f: &mut Frame, app: &App, area: Rect, c: &Theme) {
     } else if app.tab == Tab::Audiobooks {
         "Enter  Resume book    [ ]  Speed    ← →  Seek    u  Resume music"
     } else if area.width >= 73 {
-        "Tab  Browse    /  Search    ↵  Open    Space  Play    a  Queue    q  Quit"
+        shortcuts = format!(
+            "Tab  Browse    /  Search    ↵  Open    Space  {action:5}   a  Queue    q  Quit"
+        );
+        &shortcuts
     } else {
         "Tab  Browse   /  Search   q  Quit"
     };
