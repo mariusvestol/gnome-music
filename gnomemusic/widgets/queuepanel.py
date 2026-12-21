@@ -289,7 +289,7 @@ class QueuePanel(Gtk.Box):
                                  for song, manual in added])
         self._update_count(len(upcoming))
 
-    def _apply_edit(self, size, old_manual, start, removed, added, manual):
+    def _apply_edit(self, size, old_manual, start, removed, added, manual, move):
         """Map the changed song range onto rows, including the drop gap."""
         old_gap = size > old_manual
         if len(self._entries) != size + old_gap:

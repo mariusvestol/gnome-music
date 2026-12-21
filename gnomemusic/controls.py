@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later WITH GStreamer-exception-2008
 """Versioned snapshots of the live Music models for local front ends."""
 
+from collections import deque
+
+from gi.repository import GLib
+
 from gnomemusic.genres import song_genres
 from gnomemusic.gstplayer import Playback
 from gnomemusic.radio import NRJ_FRANCE
@@ -30,7 +34,14 @@ def index(request, key, count):
 class Controls:
     """Exists only while a terminal is attached. No timer on the audio side."""
 
-    def __init__(self, application):
+    def __init__(self, application, changed):
+        self._changed = changed
+        self._version = 1
+        self._idle = 0
+        # One shared, bounded history. Never keep a second queue of CoreSongs.
+        self._edits = deque(maxlen=32)
+        self._store_changed = True
+        self._first = 0
         self._handlers = []
         self._folder = None
         self._book_error = ''
@@ -41,8 +52,17 @@ class Controls:
         self._player = application.props.player
         self._settings = application.props.settings
         self._watch(self._player, 'queue-changed', self._queue_changed)
-        self._watch(application.props.coregrilo, 'favorite-changed',
-                    self._library_changed)
+        for signal in ('song-changed', 'seek-finished', 'notify::state',
+                       'notify::duration', 'notify::volume', 'notify::muted',
+                       'notify::repeat-mode', 'notify::radio-station',
+                       'notify::radio-status', 'notify::radio-metadata',
+                       'notify::audiobook', 'notify::audiobook-status',
+                       'notify::playback-rate'):
+            self._watch(self._player, signal, self._invalidate)
+        for key in ('equalizer-enabled', 'crossfade-seconds',
+                    'accent-color-light', 'accent-color-dark'):
+            self._watch(self._settings, 'changed::' + key, self._invalidate)
+        self._watch(self._player._gst_player, 'clock-tick', self._clock_tick)
         self._persistent = len(self._handlers)
         self.attach_models(application)
 
@@ -59,6 +79,13 @@ class Controls:
         self._lists.clear()
         self._app = application
         self._core = application.props.coremodel.props
+        self._watch(application.props.coregrilo, 'favorite-changed',
+                    self._library_changed)
+        self._watch(application.props.coregrilo, 'notify::tracker-available',
+                    self._invalidate)
+        self._watch(self._core.playlist, 'items-changed', self._store_updated)
+        self._first = self._queue_first()
+        self._store_changed = False
         for model in (self._core.songs, self._core.playlists):
             self._watch(model, 'items-changed', self._library_changed)
         self._library_changed()
@@ -67,15 +94,62 @@ class Controls:
         self._disconnect(0)
         if self._folder:
             self._folder.close()
+        if self._idle:
+            GLib.source_remove(self._idle)
+            self._idle = 0
+        self._changed = None
+
+    def _clock_tick(self, player, tick):
+        # The terminal advances time locally. Correct drift using an existing
+        # playback tick, never a second timer or a poll while paused.
+        if tick and tick % 30 == 0:
+            self._invalidate()
+
+    def _invalidate(self, *args):
+        self._version += 1
+        if self._changed and not self._idle:
+            self._idle = GLib.idle_add(self._flush)
+
+    def _flush(self):
+        self._idle = 0
+        self._changed(self._version)
+        return GLib.SOURCE_REMOVE
 
     def _library_changed(self, *args):
         self._library_revision += 1
+        self._invalidate()
+
+    def _queue_first(self):
+        return self._player.props.position + 1 if self._player.props.queue_song else 0
+
+    def _store_updated(self, *args):
+        self._store_changed = True
 
     def _queue_changed(self, *args):
+        first = self._queue_first()
+        edit = self._player.queue_edit
+        if edit and first == self._first:
+            size, _, offset, removed, added, _, move = edit
+            if move is not None:
+                change = dict(size=size, move=move)
+            else:
+                change = dict(size=size, start=offset, removed=removed,
+                              added=[song_row(s) for s in added])
+            self._edits.append(change)
+        elif not self._store_changed and first > self._first:
+            # Next and gapless transitions consume a prefix of Up Next.
+            self._edits.append(dict(size=len(self._core.playlist) - self._first,
+                                    start=0, removed=first - self._first, added=[]))
+        else:
+            self._edits.clear()
+        self._first = first
+        self._store_changed = False
         self._queue_revision += 1
+        self._invalidate()
 
     def _books_changed(self, *args):
         self._book_revision += 1
+        self._invalidate()
 
     def _books_error(self, message):
         self._book_error = message
@@ -100,7 +174,7 @@ class Controls:
             kind, key = 'Songs', current.props.grlid
         else:
             title, artist, kind, key = '', '', '', ''
-        return dict(
+        return dict(version=self._version,
             title=title or '', artist=artist or '', kind=kind, id=key,
             favorite=bool(current and current.props.favorite),
             pending=len(self._core.playlist) > 0,
@@ -151,12 +225,18 @@ class Controls:
         return [dict(id=b.id, title=b.title, duration=max(0, int(b.duration)),
                      position=max(0, int(b.position))) for b in controller.library.books]
 
-    def _queue(self):
-        player = self._player
-        first = player.props.position + 1 if player.props.queue_song else 0
-        return dict(revision=self._queue_revision, first=first,
-                    manual=len(player.manual_queue_songs()),
-                    tracks=[song_row(s) for s in player.queue_songs()[first:]])
+    def _queue(self, since):
+        first = self._queue_first()
+        result = dict(revision=self._queue_revision, first=first,
+                      manual=len(self._player.manual_queue_songs()))
+        if (type(since) is int and since > 0 and first == self._first
+                and not self._store_changed
+                and 0 <= self._queue_revision - since <= len(self._edits)):
+            count = self._queue_revision - since
+            result.update(base=since, edits=list(self._edits)[-count:] if count else [])
+        else:
+            result['tracks'] = [song_row(s) for s in self._core.playlist[first:]]
+        return result
 
     def _edit_queue(self, op, request):
         player = self._player
@@ -190,7 +270,7 @@ class Controls:
         if op == 'catalog':
             return self._catalog()
         if op == 'queue':
-            return self._queue()
+            return self._queue(request.get('since'))
         if op == 'playlist':
             return self._playlist(key)
         if op == 'books':

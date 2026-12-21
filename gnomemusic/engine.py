@@ -15,6 +15,7 @@ PATH = '/org/gnome/Music/Mod/Engine1'
 INTERFACE = Gio.DBusNodeInfo.new_for_xml(f"""
 <node><interface name="{NAME}">
   <method name="Attach"/>
+  <signal name="Changed"><arg type="t" name="version"/></signal>
   <method name="Show"><arg type="a{{ss}}" direction="in"/></method>
   <method name="Call">
     <arg type="s" direction="in"/><arg type="s" direction="out"/>
@@ -46,13 +47,19 @@ class Engine:
             return
         if not self._controls:
             from gnomemusic.controls import Controls
-            self._controls = Controls(self._app or self._shared)
+            self._controls = Controls(self._app or self._shared, self._changed)
         self._clients[sender] = Gio.bus_watch_name_on_connection(
             self.connection, sender, Gio.BusNameWatcherFlags.NONE,
             None, self._disconnected)
         if self._startup_timer:
             GLib.source_remove(self._startup_timer)
             self._startup_timer = 0
+
+    def _changed(self, version):
+        # Unicast only to attached clients. Never broadcast listening activity.
+        for sender in self._clients:
+            self.connection.emit_signal(
+                sender, PATH, NAME, 'Changed', GLib.Variant('(t)', (version,)))
 
     def _disconnected(self, connection, sender):
         Gio.bus_unwatch_name(self._clients.pop(sender))

@@ -290,8 +290,16 @@ GTK in that process and wraps the existing stores in desktop views. Closing the
 window while a terminal remains hides it, so GTK stays in memory until the last
 client exits. The desktop and engine share a process and a crash can affect both.
 
-The terminal reads a small status snapshot every 750 ms and after commands.
-Library and queue revisions control when it fetches lists. It only requests
+Music notifies attached terminals over D-Bus when something changes. While a
+song or book plays, the terminal advances the clock locally and resynchronizes
+on changes, seeks and every 30 playback ticks. Paused sessions need no polling.
+An older engine already running when you update retains its 750 ms polling
+interval until the next session.
+
+Up Next transfers only changed rows or move indices for ordinary edits. The
+engine keeps up to 32 recent changes while a terminal is attached. A source
+replacement, library refresh or missed history triggers a full snapshot.
+Stale commands cannot modify the new queue. The terminal only requests
 audiobooks when you open their section. Local library browsing requires your
 normal Tracker index and session bus. Radio needs internet and starts on demand.
 For startup errors after a terminal launch see

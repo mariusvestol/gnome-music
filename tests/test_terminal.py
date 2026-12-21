@@ -44,7 +44,15 @@ def host():
     gi.require_versions({'Gst': '1.0', 'Grl': '0.3', 'Tracker': '3.0'})
     from gi.repository import Gst
     from gnomemusic.gstplayer import GstPlayer
+    from gnomemusic.controls import Controls
     import runpy
+
+    handle = Controls.handle
+    def record(self, request):
+        with (Path.home() / 'commands').open('a') as trace:
+            print(request['op'], file=trace)
+        return handle(self, request)
+    Controls.handle = record
 
     original = GstPlayer.__init__
 
@@ -149,6 +157,32 @@ def scenario(desktop_first):
             eventually(rendered)
             os.write(master, b'm')
             eventually(lambda: call()['muted'])
+            # Changes from a different client must wake the TUI without input.
+            output.clear()
+            def received(text):
+                rendered()
+                return text.encode() in output
+
+            call('toggle')
+            eventually(lambda: received('▶'))
+            eventually(lambda: call()['state'] == 'PAUSED')
+            os.write(master, b'7')
+            eventually(lambda: received('Up Next'))
+            trace = Path.home() / 'commands'
+            time.sleep(.25)
+            baseline = trace.read_text()
+            time.sleep(1.7)
+            assert trace.read_text() == baseline, 'unexpected requests while paused'
+            output.clear()
+            call('clear', revision=call()['queue'])
+            eventually(lambda: received('Queue a song'))
+            output.clear()
+            call('first', id=ids[4])
+            eventually(lambda: received('Day 4'))
+            output.clear()
+            call('toggle')
+            eventually(lambda: received('Ⅱ'))
+            eventually(lambda: call()['state'] == 'PLAYING')
             return p, master
         except BaseException:
             p.kill()
@@ -186,15 +220,22 @@ def scenario(desktop_first):
         first = old['first']
         call('move', revision=old['revision'], index=first, target=first+1)
         moved = call('queue')
+        delta = call('queue', since=old['revision'])
+        assert 'tracks' not in delta and delta['base'] == old['revision']
+        assert delta['edits'] == [{'size': len(old['tracks']), 'move': [0, 1]}]
         assert [t['id'] for t in moved['tracks'][:2]] == [ids[4], ids[5]]
         call('promote', revision=moved['revision'], index=first+2)
         promoted = call('queue')
         assert promoted['manual'] == 3
         assert promoted['tracks'][0]['id'] == ids[2]
         call('remove', revision=promoted['revision'], index=first)
+        batch = call('queue', since=moved['revision'])
+        assert [e.get('move') for e in batch['edits']] == [[2, 0], None]
+        assert batch['edits'][1]['removed'] == 1
         call('play', ids=ids[:4], index=0)
         eventually(lambda: call()['elapsed'] > .1)
         assert call('queue')['manual'] == 2
+        assert 'tracks' in call('queue', since=old['revision'])
         assert [t['id'] for t in call('queue')['tracks'][:2]] == [ids[4], ids[5]]
         try:
             call('remove', revision=old['revision'], index=old['first'])

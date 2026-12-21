@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+use futures_lite::StreamExt;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::Value;
 use std::env;
 use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::os::unix::net::UnixStream;
 use std::os::unix::{fs::OpenOptionsExt, process::CommandExt};
 use std::process::{Command, Stdio};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
 use std::time::{Duration, Instant};
-use zbus::blocking::{fdo::DBusProxy, Connection};
+use zbus::blocking::{fdo::DBusProxy, Connection, MessageIterator};
+use zbus::{message::Type, MatchRule, Task};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const NAME: &str = "org.gnome.Music.Mod.Engine1";
@@ -46,8 +54,114 @@ pub struct Queue {
     pub tracks: Vec<Track>,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Edit {
+    Move {
+        size: usize,
+        #[serde(rename = "move")]
+        indices: [usize; 2],
+    },
+    Splice {
+        size: usize,
+        start: usize,
+        removed: usize,
+        added: Vec<Track>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Update {
+    Snapshot(Queue),
+    Changes {
+        base: u64,
+        revision: u64,
+        first: usize,
+        manual: usize,
+        edits: Vec<Edit>,
+    },
+}
+
+impl Queue {
+    fn apply(&mut self, update: Update) -> bool {
+        let Update::Changes {
+            base,
+            revision,
+            first,
+            manual,
+            edits,
+        } = update
+        else {
+            if let Update::Snapshot(queue) = update {
+                *self = queue;
+            }
+            return true;
+        };
+        if base != self.revision || revision.checked_sub(base) != Some(edits.len() as u64) {
+            return false;
+        }
+        // Check the entire batch before changing any row. An old selection
+        // must never turn into an edit of the wrong occurrence.
+        let mut len = self.tracks.len();
+        for edit in &edits {
+            match *edit {
+                Edit::Move {
+                    size,
+                    indices: [from, to],
+                } if size == len && from < len && to < len => (),
+                Edit::Splice {
+                    size,
+                    start,
+                    removed,
+                    ref added,
+                } if size == len && start <= len && removed <= len - start => {
+                    len = len - removed + added.len();
+                }
+                _ => return false,
+            }
+        }
+        if manual > len {
+            return false;
+        }
+        for edit in edits {
+            match edit {
+                Edit::Move {
+                    indices: [from, to],
+                    ..
+                } => {
+                    let row = self.tracks.remove(from);
+                    self.tracks.insert(to, row);
+                }
+                Edit::Splice {
+                    start,
+                    removed,
+                    added,
+                    ..
+                } => {
+                    self.tracks.splice(start..start + removed, added);
+                }
+            }
+        }
+        self.revision = revision;
+        self.first = first;
+        self.manual = manual;
+        true
+    }
+
+    pub fn refresh(&mut self, engine: &Engine) -> Result<()> {
+        let update = engine.call(serde_json::json!({"op":"queue", "since":self.revision}))?;
+        if !self.apply(update) {
+            *self = engine.call(serde_json::json!({"op":"queue"}))?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Deserialize, Default, PartialEq)]
 pub struct State {
+    #[serde(default)]
+    pub version: u64,
     pub title: String,
     pub artist: String,
     pub kind: String,
@@ -74,13 +188,15 @@ pub struct State {
 }
 
 pub struct Engine {
+    _watch: Task<()>,
+    pub version: Arc<AtomicU64>,
     bus: Connection,
     // Pin to a single owner. Never apply edits to a restarted session.
     owner: String,
 }
 
 impl Engine {
-    pub fn connect() -> Result<Self> {
+    pub fn connect(mut wake: UnixStream) -> Result<Self> {
         let bus = Connection::session()?;
         let proxy = DBusProxy::new(&bus)?;
         let name = NAME.try_into()?;
@@ -138,8 +254,55 @@ impl Engine {
             }
         }
         let owner = proxy.get_name_owner(NAME.try_into()?)?.to_string();
+        // Subscribe before the snapshot. Use zbus's existing executor, so a
+        // sleeping terminal needs neither a polling loop nor a reader thread.
+        let rule = MatchRule::builder()
+            .msg_type(Type::Signal)
+            .sender(owner.as_str())?
+            .path(PATH)?
+            .interface(NAME)?
+            .member("Changed")?
+            .build();
+        let mut changes = MessageIterator::for_match_rule(rule, &bus, Some(16))?.into_inner();
+        let rule = MatchRule::builder()
+            .msg_type(Type::Signal)
+            .sender("org.freedesktop.DBus")?
+            .interface("org.freedesktop.DBus")?
+            .member("NameOwnerChanged")?
+            .add_arg(owner.as_str())?
+            .build();
+        let mut lost = MessageIterator::for_match_rule(rule, &bus, Some(2))?.into_inner();
+        let version = Arc::new(AtomicU64::new(0));
+        let latest = version.clone();
+        let watch = bus.inner().executor().spawn(
+            async move {
+                futures_lite::future::or(
+                    async {
+                        while let Some(Ok(msg)) = changes.next().await {
+                            if let Ok(n) = msg.body().deserialize::<u64>() {
+                                latest.store(n, Ordering::Release);
+                                // A full pipe already guarantees a wakeup.
+                                let _ = wake.write(b"c");
+                            }
+                        }
+                    },
+                    async {
+                        lost.next().await;
+                    },
+                )
+                .await;
+                latest.store(u64::MAX, Ordering::Release);
+                let _ = wake.write(b"x");
+            },
+            "Music changes",
+        );
         bus.call_method(Some(owner.as_str()), PATH, Some(NAME), "Attach", &())?;
-        Ok(Self { bus, owner })
+        Ok(Self {
+            bus,
+            owner,
+            version,
+            _watch: watch,
+        })
     }
 
     pub fn call<T: DeserializeOwned>(&self, command: Value) -> Result<T> {
@@ -153,5 +316,35 @@ impl Engine {
         let body = message.body();
         let json: &str = body.deserialize()?;
         Ok(serde_json::from_str(json)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn edit_batches_are_atomic_and_keep_occurrences() {
+        let mut queue = Queue::default();
+        let decode = |v| serde_json::from_value::<Update>(v).unwrap();
+        assert!(queue.apply(decode(json!({
+            "revision": 8, "first": 1, "manual": 0,
+            "tracks": [{"id":"a","title":"one"}, {"id":"a","title":"two"}]
+        }))));
+        let mut batch = json!({
+            "base":8, "revision":10, "first":1, "manual":1, "edits":[
+                {"size":2,"move":[1,0]},
+                {"size":2,"start":2,"removed":1,"added":[]}
+            ]
+        });
+        assert!(!queue.apply(decode(batch.clone())));
+        assert_eq!(queue.tracks[0].title, "one");
+        batch["edits"][1]["start"] = json!(1);
+        assert!(queue.apply(decode(batch.clone())));
+        assert_eq!(queue.tracks.len(), 1);
+        assert_eq!(queue.tracks[0].title, "two");
+        assert!(!queue.apply(decode(batch)));
+        assert_eq!((queue.revision, queue.manual), (10, 1));
     }
 }

@@ -11,13 +11,16 @@ use crossterm::{
 };
 use engine::{Engine, Result};
 use ratatui::{backend::CrosstermBackend, Terminal};
+use rustix::event::{poll, PollFd, PollFlags, Timespec};
 use serde_json::json;
 use signal_hook::{
-    consts::{SIGHUP, SIGINT, SIGTERM},
+    consts::{SIGHUP, SIGINT, SIGTERM, SIGWINCH},
     flag,
+    low_level::pipe,
 };
 use std::{
-    io::{self, IsTerminal},
+    io::{self, IsTerminal, Read},
+    os::unix::net::UnixStream,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -43,10 +46,15 @@ fn run() -> Result<()> {
         return Err("Open music in an interactive terminal.".into());
     }
     let stop = Arc::new(AtomicBool::new(false));
+    let (mut wake, writer) = UnixStream::pair()?;
+    writer.set_nonblocking(true)?;
+    wake.set_nonblocking(true)?;
     for signal in [SIGHUP, SIGTERM, SIGINT] {
         flag::register(signal, stop.clone())?;
+        pipe::register(signal, writer.try_clone()?)?;
     }
-    let engine = Engine::connect()?;
+    pipe::register(SIGWINCH, writer.try_clone()?)?;
+    let engine = Engine::connect(writer)?;
     let mut app = App::new();
     app.sync(&engine, json!({"op":"state"}), true)?;
     terminal::enable_raw_mode()?;
@@ -55,13 +63,26 @@ fn run() -> Result<()> {
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut dirty = true;
     let mut last = Instant::now();
+    let stdin = io::stdin();
     while !stop.load(Ordering::Relaxed) {
+        let now = Instant::now();
+        dirty |= app.tick(now);
+        let version = engine.version.load(Ordering::Acquire);
+        if version == u64::MAX {
+            return Err("Music session ended.".into());
+        }
+        // An already-running pre-signal engine can finish the current session.
+        let legacy = app.state.version == 0;
+        let retry = last + Duration::from_millis(750);
+        if version > app.state.version || (legacy && now >= retry) {
+            dirty |= app.sync(&engine, json!({"op":"state"}), false)?;
+            last = Instant::now();
+        }
         if dirty {
             terminal.draw(|f| ui::draw(f, &mut app))?;
             dirty = false;
         }
-        let interval = Duration::from_millis(750);
-        if event::poll(interval.saturating_sub(last.elapsed()))? {
+        if event::poll(Duration::ZERO)? {
             let action = match event::read()? {
                 Event::Key(key) if key.kind != KeyEventKind::Release => {
                     app.key(key, terminal.size()?.height as usize)
@@ -83,10 +104,36 @@ fn run() -> Result<()> {
                     }
                 }
             }
+            continue;
         }
-        if last.elapsed() >= interval {
-            dirty |= app.sync(&engine, json!({"op":"state"}), false)?;
-            last = Instant::now();
+        let deadline = app
+            .deadline()
+            .into_iter()
+            .chain(legacy.then_some(retry))
+            .min();
+        let timeout = deadline
+            .map(|t| Timespec::try_from(t.saturating_duration_since(Instant::now())))
+            .transpose()?;
+        let mut fds = [
+            PollFd::new(&stdin, PollFlags::IN),
+            PollFd::new(&wake, PollFlags::IN),
+        ];
+        match poll(&mut fds, timeout.as_ref()) {
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(err) => return Err(err.into()),
+            Ok(_) => (),
+        }
+        if fds[0].revents().intersects(PollFlags::HUP | PollFlags::ERR) {
+            break;
+        }
+        if fds[1].revents().contains(PollFlags::IN) {
+            let mut bytes = [0u8; 256];
+            while let Ok(n) = wake.read(&mut bytes) {
+                if n == 0 {
+                    break;
+                }
+                dirty |= bytes[..n].contains(&b'X');
+            }
         }
     }
     Ok(())

@@ -772,7 +772,10 @@ class Player(GObject.GObject):
             manual_added = max(0, edit.manual_count - offset)
             pending[offset:offset + edit.removed] = added[:manual_added]
         self._manual_queue = pending
-        change = (size - first, count, offset, edit.removed, added, edit.manual_count)
+        move = ((source - first, edit.destination - first)
+                if action == Action.MOVE else None)
+        change = (size - first, count, offset, edit.removed, added,
+                  edit.manual_count, move)
         self._splice_queue(edit.start, edit.removed, added, edit=change)
         return song
 

@@ -83,6 +83,9 @@ pub struct App {
     parent: usize,
     playlist: Vec<String>,
     books_revision: u64,
+    sampled: Instant,
+    next_tick: Option<Instant>,
+    queue_library: u64,
 }
 
 impl App {
@@ -109,6 +112,9 @@ impl App {
             parent: 0,
             playlist: vec![],
             books_revision: 0,
+            sampled: Instant::now(),
+            next_tick: None,
+            queue_library: 0,
         }
     }
 
@@ -130,26 +136,62 @@ impl App {
         self.notice = Some((text.into(), Instant::now() + Duration::from_secs(3)));
     }
 
+    pub fn deadline(&self) -> Option<Instant> {
+        self.next_tick
+            .into_iter()
+            .chain(self.notice.as_ref().map(|(_, end)| *end))
+            .min()
+    }
+
+    pub fn tick(&mut self, now: Instant) -> bool {
+        let expired = self.notice.as_ref().is_some_and(|(_, end)| now >= *end);
+        if expired {
+            self.notice = None;
+        }
+        if self.next_tick.is_none_or(|at| now < at) {
+            return expired;
+        }
+        let rate = if self.state.kind == "Audiobooks" {
+            self.state.rate
+        } else {
+            1.0
+        };
+        self.state.elapsed += now.duration_since(self.sampled).as_secs_f64() * rate;
+        self.sampled = now;
+        if self.state.duration > 0. && self.state.elapsed >= self.state.duration {
+            self.state.elapsed = self.state.duration;
+            self.next_tick = None;
+        } else {
+            self.next_tick = Some(now + Duration::from_secs(1));
+        }
+        true
+    }
+
     pub fn sync(&mut self, engine: &Engine, command: Value, force: bool) -> Result<bool> {
         let state: State = engine.call(command)?;
-        let mut redraw = force || self.state != state;
+        let redraw = force || self.state != state;
         self.state = state;
-        if self
-            .notice
-            .as_ref()
-            .is_some_and(|(_, end)| Instant::now() >= *end)
-        {
-            self.notice = None;
-            redraw = true;
-        }
+        self.sampled = Instant::now();
+        self.next_tick = (self.state.version != 0
+            && self.state.state == "PLAYING"
+            && self.state.kind != "Radio")
+            .then(|| self.sampled + Duration::from_secs(1));
         let library_changed = self.catalog.revision != self.state.library;
         if library_changed {
             self.catalog = engine.call(json!({"op":"catalog"}))?;
         }
         let mut rebuild = force || library_changed;
         match self.tab {
-            Tab::Queue if self.queue.revision != self.state.queue || rebuild => {
-                self.queue = engine.call(json!({"op":"queue"}))?;
+            Tab::Queue
+                if self.queue.revision != self.state.queue
+                    || self.queue_library != self.catalog.revision =>
+            {
+                if self.queue_library != self.catalog.revision {
+                    self.queue = engine.call(json!({"op":"queue"}))?;
+                    self.queue_library = self.catalog.revision;
+                } else {
+                    self.queue.refresh(engine)?;
+                }
                 rebuild = true;
             }
             Tab::Audiobooks if self.books_revision != self.state.books || force => {
