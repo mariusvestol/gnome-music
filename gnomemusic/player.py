@@ -34,7 +34,8 @@ from gi.repository import Gio, GLib, GObject, GstPbutils
 from gnomemusic.coresong import CoreSong
 from gnomemusic.gstplayer import Playback
 from gnomemusic.crossfadeplayer import CrossfadePlayer
-from gnomemusic.freshness import fresh_shuffle, song_penalty
+from gnomemusic.freshness import fresh_shuffle
+from gnomemusic.recency import song_penalties
 
 
 class RepeatMode(Enum):
@@ -679,10 +680,11 @@ class Player(GObject.GObject):
         return selected
 
     def _fresh_order(self, songs):
+        if len(songs) < 2:
+            return list(songs)
         starts = dict(self._settings.get_value('recently-played').unpack())
         now = time.time()
-        return fresh_shuffle(
-            songs, [song_penalty(song, starts, now) for song in songs])
+        return fresh_shuffle(songs, song_penalties(songs, starts, now))
 
     def _change_shuffle(self, enabled):
         if self._loading_source or self._source_pending:

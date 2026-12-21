@@ -202,6 +202,33 @@ The application uses its own ID and settings path, `/org/gnome/Music/Mod/`.
 It shares the music library and saved playlists with GNOME Music. The queue
 is temporary and lasts for the current app session; sound settings persist.
 
+## Native shuffle and listening history
+
+The desktop and terminal share a small C library for freshness scoring and
+shuffling. It processes timestamps and song positions in batches. Music still
+owns the tracks, manual queue, selected song, settings and audio output.
+Less Played uses the same time decay as shuffle. Only the random order varies
+between implementations.
+
+With a C11 compiler (`cc`) and standard C headers available, `./install.sh`,
+`./install-terminal.sh` and `./run-local --build-only` build
+`.local-build/freshness.so`. Regular launches never compile C. The player
+loads the library on first use. If the library is missing, incompatible or
+older than the source, Music uses its Python implementation. After updating,
+rebuild and close all Music windows and terminal clients once to load the new
+code. This ends the current session and discards its temporary queue.
+
+Set `MUSIC_DISABLE_NATIVE=1` when launching the first client to force Python
+for that session. Compare the two paths locally with synthetic song metadata.
+The benchmark reports median CPU time per shuffle and process RSS in KiB
+before the first shuffle and after the timed runs. It does not play audio.
+
+```sh
+./run-local --build-only
+/usr/bin/python3 tests/profile_shuffle.py 1434
+MUSIC_DISABLE_NATIVE=1 /usr/bin/python3 tests/profile_shuffle.py 1434
+```
+
 ## Music in a terminal
 
 After the normal Music installation, use a recent stable Rust toolchain with

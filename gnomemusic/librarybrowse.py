@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later WITH GStreamer-exception-2008
 """Live library groupings; these models never own the playback queue."""
 
+from array import array
 from collections import defaultdict
 from gettext import gettext as _
 from hashlib import blake2b
@@ -14,10 +15,10 @@ from gi.repository import Gio, GLib, GObject
 from gnomemusic.corealbum import CoreAlbum
 from gnomemusic.coreartist import CoreArtist
 from gnomemusic.coresong import CoreSong
-from gnomemusic.freshness import (
-    START_WEIGHT, album_score, recency_penalty, remember_start)
+from gnomemusic.freshness import START_WEIGHT, album_score, remember_start
 from gnomemusic.genres import genre_labels, normalized, song_genres
 from gnomemusic.grilowrappers.grltrackerplaylists import Playlist
+from gnomemusic.recency import recency_scores
 from gnomemusic.signals import connect_weak, weak_callback
 
 
@@ -260,31 +261,35 @@ class LibraryBrowse(GObject.Object):
         totals = defaultdict(int)
         heard = defaultdict(float)
         plays = defaultdict(float)
-        recency = defaultdict(float)
+        album_keys = []
+        listens = array('d')
+        starts = array('d')
         now = time.time()
         for song in songs:
-            started = self._history.get(song.props.url, 0)
-            stamp = started
-            played = song.props.last_played
-            if played is not None:
-                stamp = max(stamp, played.to_unix())
             album = song_albums[id(song)]
-            if album is not None:
-                key = id(album)
-                confirmed = song.props.play_count > 0 or played is not None
-                # A quick start/skip is weaker than a registered listen. Keep
-                # Recently Played's existing start-based history unchanged.
-                coverage = 1. if confirmed else START_WEIGHT if started else 0.
-                count = max(song.props.play_count, coverage)
-                totals[key] += 1
-                heard[key] += coverage
-                plays[key] += count
-                recency[key] += recency_penalty(
-                    played.to_unix() if played is not None else 0,
-                    started, now)
-            if stamp and album is not None:
-                old = recent.get(id(album), (0, album))
-                recent[id(album)] = (max(stamp, old[0]), album)
+            if album is None:
+                continue
+            key = id(album)
+            played = song.last_played
+            started = self._history.get(song.url, 0)
+            stamp = played.to_unix() if played is not None else 0
+            count = song.play_count
+            confirmed = count > 0 or played is not None
+            # A quick start/skip is weaker than a registered listen.
+            coverage = 1. if confirmed else START_WEIGHT if started else 0.
+            totals[key] += 1
+            heard[key] += coverage
+            plays[key] += max(count, coverage)
+            latest = max(stamp, started)
+            if latest:
+                album_keys.append(key)
+                listens.append(stamp)
+                starts.append(started)
+                old = recent.get(key, (0, album))
+                recent[key] = (max(latest, old[0]), album)
+        recency = defaultdict(float)
+        for key, penalty in zip(album_keys, recency_scores(listens, starts, now)):
+            recency[key] += penalty
         ordered = sorted(
             recent.values(), key=lambda item: item[0], reverse=True)
         sync_store(self.recent_albums, [album for _, album in ordered[:12]])

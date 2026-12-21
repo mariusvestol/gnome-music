@@ -4,6 +4,8 @@
 import random
 import time
 
+from gnomemusic import _native
+
 
 def remember_start(settings, url):
     """Keep one start time per URL in the same bounded local history."""
@@ -64,14 +66,20 @@ def fresh_shuffle(songs, penalties, rng=None):
         raise ValueError('Each shuffle entry needs a recency score')
     if len(songs) < 2:
         return list(songs)
-    rng = rng if rng is not None else random
-    candidate = list(zip(songs, penalties))
     # Comparing eight minima would give arbitrarily tiny old scores the same
     # influence as recent ones. Reduce the selection pressure as history ages;
     # brief starts also need fewer candidates than confirmed recent listens.
     strongest = max(penalties)
     count = (1 if min(penalties) == strongest else
              1 + round((SHUFFLE_CANDIDATES - 1) * strongest))
+    # Preserve caller-provided RNG semantics (including custom shuffle()).
+    if rng is None and len(songs) <= 0xffffffff and _native.library() is not None:
+        order = _native.permutation(penalties, random.getrandbits(64), count,
+                                    _EARLY_WEIGHTS)
+        return [songs[i] for i in order]
+
+    rng = rng if rng is not None else random
+    candidate = list(zip(songs, penalties))
     best = []
     best_score = float('inf')
     for _ in range(count):

@@ -124,7 +124,7 @@ class CoreSong(GObject.GObject):
         :returns: Last played date time if available
         :rtype: GLib.DateTime or None
         """
-        return self.props.media.get_last_played()
+        return self.media.get_last_played()
 
     @last_played.setter  # type: ignore
     def last_played(self, value: Optional[GLib.DateTime]) -> None:

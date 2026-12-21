@@ -81,6 +81,27 @@ class LauncherTests(InstallSandbox):
                                 env=self.env, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_optional_c_build_and_compiler_failure(self):
+        (self.source / 'native').symlink_to(ROOT / 'native', target_is_directory=True)
+        binary = self.source / '.local-build/freshness.so'
+        original_path = self.env['PATH']
+        bindir = self.root / 'bin'
+        bindir.mkdir()
+        (bindir / 'cc').symlink_to('/usr/bin/false')
+        self.env['PATH'] = str(bindir) + os.pathsep + original_path
+        self.install()
+        self.assertTrue(self.launcher.exists())
+        self.assertFalse(binary.exists())
+        if shutil.which('cc'):
+            self.env['PATH'] = original_path
+            subprocess.run(['/usr/bin/python3', str(self.source / 'run-local'),
+                            '--build-only'], env=self.env, check=True, timeout=30)
+            self.assertTrue(binary.is_file())
+            previous = binary.read_bytes()
+            self.env['PATH'] = str(bindir) + os.pathsep + original_path
+            self.install()
+            self.assertEqual(binary.read_bytes(), previous)
+
     def test_migration_backs_up_launcher_and_preserves_identity(self):
         self.launcher.parent.mkdir(parents=True)
         original = '[Desktop Entry]\nType=Application\nName=Music\nExec=/old/run-local\n'
