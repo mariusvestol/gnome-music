@@ -172,7 +172,9 @@ def check():
 
 
 app.connect_after('activate', lambda *_: GLib.timeout_add(1200, check))
-app.run([])
+# A fresh account may not have an XDG music directory yet.
+with patch.object(GLib, 'get_user_special_dir', return_value=None):
+    app.run([])
 assert not errors, errors
 assert not fixture.CALLBACK_ERRORS, fixture.CALLBACK_ERRORS
 assert player.props.state == Playback.STOPPED

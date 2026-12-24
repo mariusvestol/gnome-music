@@ -56,26 +56,7 @@ class StatusNavigationPage(Adw.NavigationPage):
         books.connect('clicked', lambda *_: self.emit('audiobooks-requested'))
         self._toolbar.add_bottom_bar(books)
 
-        # FIXME: This is now duplicated here and in GrlTrackerWrapper.
-        try:
-            music_folder = GLib.get_user_special_dir(
-                GLib.UserDirectory.DIRECTORY_MUSIC)
-            assert music_folder is not None
-        except (TypeError, AssertionError):
-            self._content_text = _("Your XDG Music directory is not set.")
-            return
-
-        music_folder = Tracker.sparql_escape_string(
-            GLib.filename_to_uri(music_folder))
-
-        href_text = "<a href='{}'>{}</a>".format(
-            music_folder, _("Music Folder"))
-
-
-        # TRANSLATORS: This is a label to display a link to open user's music
-        # folder. {} will be replaced with the translated text 'Music folder'
-        folder_text = _("The contents of your {} will appear here.")
-        self._content_text = folder_text.format(href_text)
+        self._content_text = self._music_folder_description()
 
         # Hack to get to AdwClamp, so it can be hidden for the
         # initial state.
@@ -85,6 +66,17 @@ class StatusNavigationPage(Adw.NavigationPage):
         self._status_page.set_child(self._initial_state)
 
         self.props.state = StatusNavigationPage.State.EMPTY
+
+    @staticmethod
+    def _music_folder_description() -> str:
+        directory = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC)
+        if not directory:
+            return _("Your XDG Music directory is not set.")
+
+        uri = Tracker.sparql_escape_string(GLib.filename_to_uri(directory))
+        href_text = "<a href='{}'>{}</a>".format(uri, _("Music Folder"))
+        # TRANSLATORS: {} is a link to the user's music folder.
+        return _("The contents of your {} will appear here.").format(href_text)
 
     @GObject.Property(type=int, default=0, minimum=0, maximum=2)
     def state(self) -> int:
