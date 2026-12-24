@@ -2,6 +2,10 @@
 # Runtime requirements belong to Music so dotfiles can follow main unchanged.
 set -Eeuo pipefail
 MUSIC_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+if (( $# > 1 )) || [[ $# == 1 && $1 != --with-terminal ]]; then
+    printf 'Usage: ./install.sh [--with-terminal]\n' >&2
+    exit 2
+fi
 if ((EUID == 0)); then
     printf 'Run ./install.sh as your regular user, without sudo.\n' >&2
     exit 1
@@ -24,6 +28,26 @@ packages=(
     dconf-gsettings-backend gstreamer1.0-plugins-base gstreamer1.0-plugins-good
     libglib2.0-bin libgtk-3-bin desktop-file-utils
 )
+if [[ ${1:-} == --with-terminal ]]; then
+    packages+=(build-essential pkg-config libglib2.0-dev libgstreamer1.0-dev)
+    # Ubuntu 24.04's unversioned compiler is too old for the locked crates.
+    # Prefer a working user toolchain. A versioned apt package coexists with it.
+    if [[ -x "$HOME/.cargo/bin/cargo" ]]; then
+        export PATH="$HOME/.cargo/bin:$PATH"
+    fi
+    recent_rust_tool() {
+        local version
+        version=$("$1" --version 2>/dev/null) &&
+            [[ $version =~ ^[^[:space:]]+\ ([0-9]+\.[0-9]+) ]] &&
+            dpkg --compare-versions "${BASH_REMATCH[1]}" ge 1.88
+    }
+    if recent_rust_tool rustc && recent_rust_tool cargo; then
+        export MUSIC_CARGO=cargo
+    else
+        packages+=(cargo-1.91)
+        export MUSIC_CARGO=cargo-1.91
+    fi
+fi
 missing=()
 for package in "${packages[@]}"; do
     if [[ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null || true)" != installed ]]; then
@@ -38,3 +62,6 @@ fi
 # This quick resource build also repairs deleted resources or menu entries.
 # The same app ID preserves the user's settings, library and dock favorite.
 /usr/bin/python3 "$MUSIC_DIR/run-local" --install
+if [[ ${1:-} == --with-terminal ]]; then
+    bash "$MUSIC_DIR/install-terminal.sh" --resources-ready
+fi

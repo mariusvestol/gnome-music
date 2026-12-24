@@ -190,8 +190,8 @@ git pull --ff-only
 ./install.sh
 ```
 
-[Dotfiles](https://github.com/mariusvestol/dotfiles) runs this installer from a
-separate managed checkout during `./update.sh` (or `./update.sh --only music`).
+[Dotfiles](https://github.com/mariusvestol/dotfiles) runs `./install.sh --with-terminal`
+from a separate managed checkout during setup and updates.
 Keep runtime dependencies and install logic in this repo so Music updates do
 not require matching dotfiles edits. Reopen Music after an update to load it.
 Repeated installs repair missing resources or launchers. A changed existing
@@ -248,9 +248,11 @@ MUSIC_DISABLE_NATIVE=1 /usr/bin/python3 tests/profile_queue.py 1434
 
 ## Music in a terminal
 
-After the normal Music installation, use a recent stable Rust toolchain with
-Cargo and a C linker to build the optional terminal interface. Close any
-window running a version from before terminal support once. Then run
+On Ubuntu 24.04, run `./install.sh --with-terminal` to install both interfaces,
+the C compiler and the development headers for GStreamer and GLib.
+The installer uses an existing Rust and Cargo 1.88 or newer, or installs
+Ubuntu's versioned `cargo-1.91` package without changing your default Rust.
+If the desktop app and build tools are already installed, you can also run
 
 ```sh
 ./install-terminal.sh

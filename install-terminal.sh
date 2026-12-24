@@ -13,12 +13,18 @@ fi
 if [[ -x "$HOME/.cargo/bin/cargo" ]]; then
     export PATH="$HOME/.cargo/bin:$PATH"
 fi
-if ! command -v cargo >/dev/null; then
+if [[ -z ${MUSIC_CARGO:-} ]] && command -v cargo-1.91 >/dev/null; then
+    MUSIC_CARGO=cargo-1.91
+fi
+cargo_bin="${MUSIC_CARGO:-cargo}"
+if ! command -v "$cargo_bin" >/dev/null; then
     printf 'Install stable Rust with Cargo, then run ./install-terminal.sh again.\n' >&2
     exit 1
 fi
-/usr/bin/python3 "$root/run-local" --build-only
-cargo build --manifest-path "$root/terminal/Cargo.toml" --target-dir "$target" \
+if [[ ${1:-} != --resources-ready ]]; then
+    /usr/bin/python3 "$root/run-local" --build-only
+fi
+"$cargo_bin" build --manifest-path "$root/terminal/Cargo.toml" --target-dir "$target" \
     --release --locked --jobs "${CARGO_BUILD_JOBS:-4}"
 mkdir -p "$(dirname "$link")"
 if [[ ! -L "$link" ]]; then

@@ -45,9 +45,44 @@ class DependencyTests(InstallSandbox):
             target.chmod(0o755)
         self.env.update(PATH=str(bindir) + os.pathsep + self.env['PATH'], TEST_MISSING='')
 
-    def install(self):
-        return subprocess.run(['bash', str(self.source / 'install.sh')], env=self.env,
+    def install(self, *args):
+        return subprocess.run(['bash', str(self.source / 'install.sh'), *args], env=self.env,
                               capture_output=True, text=True, timeout=30)
+
+    def terminal_fixture(self, version):
+        shutil.copy2(ROOT / 'install-terminal.sh', self.source / 'install-terminal.sh')
+        for name in ('rustc', 'cargo', 'cargo-1.91'):
+            tool = self.root / 'bin' / name
+            tool.write_text(f'''#!/bin/bash
+if [[ $1 == --version ]]; then echo "{name} {version}"; exit; fi
+echo "{name} $*" >> "$HOME/cargo.log"
+''')
+            tool.chmod(0o755)
+        self.env['TEST_MISSING'] = 'cargo-1.91 pkg-config libgstreamer1.0-dev libglib2.0-dev'
+
+    def test_terminal_on_older_ubuntu_compiler(self):
+        self.terminal_fixture('1.75.0')
+        result = self.install('--with-terminal')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('pkg-config libglib2.0-dev libgstreamer1.0-dev cargo-1.91',
+                      (self.home / 'apt.log').read_text())
+        command = (self.home / 'cargo.log').read_text()
+        self.assertTrue(command.startswith('cargo-1.91 build '))
+        self.assertIn('--release --locked', command)
+        self.assertEqual((self.home / '.local/bin/music').readlink(),
+                         self.source / 'terminal/target/release/music')
+
+    def test_reuse_recent_toolchain_and_preserve_other_commands(self):
+        self.terminal_fixture('1.100.1')
+        result = self.install('--with-terminal')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('cargo-1.91', (self.home / 'apt.log').read_text())
+        self.assertTrue((self.home / 'cargo.log').read_text().startswith('cargo build '))
+        link = self.home / '.local/bin/music'
+        link.unlink()
+        link.write_text('my command')
+        self.assertNotEqual(self.install('--with-terminal').returncode, 0)
+        self.assertEqual(link.read_text(), 'my command')
 
     def test_existing_runtime_needs_no_sudo(self):
         result = self.install()
