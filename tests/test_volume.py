@@ -13,6 +13,7 @@ import wave
 import test_queue_audio as fixture
 from gi.repository import Gst, Gtk
 
+from gnomemusic.gstplayer import Playback
 from gnomemusic.mpris import MPRIS
 from gnomemusic.widgets.volumecontrol import VolumeControl
 
@@ -33,6 +34,36 @@ class VolumeTests(unittest.TestCase):
         self.player.close()
         fixture.spin(.08)
         self.assertEqual(fixture.CALLBACK_ERRORS, [])
+
+    def test_reused_decks_release_only_their_own_pulse_route(self):
+        if not Gst.ElementFactory.find('pulsesink'):
+            self.skipTest('PulseAudio plugin unavailable')
+        audio = self.player._gst_player
+        first, second = audio._decks
+        for deck in audio._decks:
+            sink = Gst.ElementFactory.make('pulsesink')
+            sink.props.device = 'previous-output'
+            deck._player.props.audio_sink = sink
+
+        # A deck that finishes a fade may stay idle across an output change.
+        # No playback or audio server is required to exercise the cache.
+        first.props.state = Playback.STOPPED
+        self.assertIsNone(first._player.props.audio_sink.props.device)
+        self.assertEqual(second._player.props.audio_sink.props.device,
+                         'previous-output')
+        # Skipping manually reuses the active deck via READY, without NULL.
+        second.props.state = Playback.LOADING
+        self.assertIsNone(second._player.props.audio_sink.props.device)
+
+    def test_other_audio_backends_keep_their_device(self):
+        sink = Gst.ElementFactory.make('alsasink')
+        if sink is None:
+            self.skipTest('ALSA plugin unavailable')
+        sink.props.device = 'custom-device'
+        deck = self.player._gst_player._active
+        deck._player.props.audio_sink = sink
+        deck.props.state = Playback.STOPPED
+        self.assertEqual(sink.props.device, 'custom-device')
 
     def test_volume_and_mute_change_actual_audio_samples(self):
         path = Path(self.temp.name) / 'long.wav'

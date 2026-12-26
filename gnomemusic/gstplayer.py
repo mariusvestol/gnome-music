@@ -412,6 +412,15 @@ class GstPlayer(GObject.GObject):
     def _on_bus_eos(self, bus, message):
         self.emit('eos')
 
+    def _release_output_device(self):
+        # playbin can reuse a pulsesink that remembers its last device.
+        # An idle deck misses output changes on the other deck. Once the
+        # stream is closed, let PulseAudio/PipeWire route the next one.
+        sink = self._player.props.audio_sink
+        factory = sink.get_factory() if sink is not None else None
+        if factory is not None and factory.get_name() == 'pulsesink':
+            sink.props.device = None
+
     @GObject.Property(
         type=int, flags=GObject.ParamFlags.READWRITE
         | GObject.ParamFlags.EXPLICIT_NOTIFY)
@@ -444,6 +453,7 @@ class GstPlayer(GObject.GObject):
             # Changing the state to NULL flushes the pipeline.
             # Thus, the change message never arrives.
             self._player.set_state(Gst.State.NULL)
+            self._release_output_device()
             self._state = Playback.STOPPED
             self.notify("state")
             self._destroy_clock_tick()
@@ -454,6 +464,7 @@ class GstPlayer(GObject.GObject):
             self._seek = False
             self.props.duration = -1.
             self._player.set_state(Gst.State.READY)
+            self._release_output_device()
         if state == Playback.PLAYING:
             if self._radio:
                 if self._radio_metadata_reader is None:
