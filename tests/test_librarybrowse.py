@@ -9,6 +9,8 @@ from test_queue_audio import CALLBACK_ERRORS, spin
 from gi.repository import Adw, Gio, GLib, GObject, Grl, Gtk
 from gnomemusic.corealbum import CoreAlbum
 from gnomemusic.coreartist import CoreArtist
+from gnomemusic.grilowrappers.grlsearchwrapper import GrlSearchWrapper
+from gnomemusic.grilowrappers.grltrackerwrapper import GrlTrackerWrapper
 from gnomemusic.grilowrappers.grltrackerplaylists import Playlist
 from gnomemusic.widgets.playlistgenredialog import PlaylistGenreDialog
 from gnomemusic.views.searchview import SearchView
@@ -539,6 +541,115 @@ class LibraryBrowseTests(unittest.TestCase):
         self.app.props.search.props.query = ''
         self.assertEqual(view.props.search_state, Search.State.NONE)
         self.assertEqual(len(view._genre_model), 0)
+
+    def test_each_search_section_matches_its_own_name(self):
+        from gi.repository import Tracker
+
+        # Run the real SPARQL against a private in-memory music index.
+        def database():
+            db = Tracker.SparqlConnection.new(
+                Tracker.SparqlConnectionFlags.NONE, None,
+                Tracker.sparql_get_ontology_nepomuk(), None)
+            self.addCleanup(db.close)
+            return db
+
+        index, db = database(), database()
+        db.map_connection('music', index)
+        index.update("""
+            INSERT DATA { GRAPH tracker:Audio {
+                <urn:artist> a nmm:Artist ; nmm:artistName 'Fetty Wap' .
+                <urn:guest> a nmm:Artist ; nmm:artistName 'Guest' .
+                <urn:album> a nmm:MusicAlbum ; nie:title 'Fetty Wap' .
+                <urn:other> a nmm:MusicAlbum ; nie:title 'Café' ;
+                    nmm:albumArtist <urn:artist> .
+                <urn:track> a nmm:MusicPiece ; nie:title '679 (feat. Monty)' ;
+                    nmm:artist <urn:artist> ; nmm:musicAlbum <urn:album> .
+                <urn:duet> a nmm:MusicPiece ; nie:title 'Duet (feat. Fetty Wap)' ;
+                    nmm:artist <urn:guest> ; nmm:musicAlbum <urn:other> .
+            } }
+        """, None)
+
+        wrapper = GrlTrackerWrapper.__new__(GrlTrackerWrapper)
+        GObject.Object.__init__(wrapper)
+        wrapper._notificationmanager = Mock()
+        wrapper._tracker_wrapper = SimpleNamespace(
+            props=SimpleNamespace(miner_fs_busname='test'), location_filter=lambda: '')
+        wrapper._fast_options = Grl.OperationOptions()
+        wrapper._source = Mock()
+        artists = Gio.ListStore.new(CoreArtist)
+        for name, store in (('artists', artists), ('albums', self.albums),
+                            ('songs', self.songs)):
+            results = Gtk.FilterListModel.new(store, Gtk.AnyFilter())
+            setattr(wrapper, f'_{name}_search', results)
+            getattr(self.core.props, f'{name}_search_proxy').append(results)
+
+        media = Grl.Media.container_new()
+        media.set_id('urn:artist')
+        media.set_artist('Fetty Wap')
+        artist = CoreArtist(self.app, media)
+        artist._thumbnail = 'generic'
+        artists.append(artist)
+        album = self.album('Fetty Wap', 'Fetty Wap')
+        other = self.album('Café', 'Fetty Wap')
+        track = self.song('679 (feat. Monty)', album='Fetty Wap', artist='Fetty Wap')
+        duet = self.song('Duet (feat. Fetty Wap)', album='Café', artist='Guest')
+        for item, key in ((album, 'album'), (other, 'other'),
+                          (track, 'track'), (duet, 'duet')):
+            item.props.media.set_id('urn:' + key)
+            item._thumbnail = 'generic'
+        view = self.search_view()
+
+        def submit(text):
+            self.app.props.search.props.query = text
+            wrapper._source.reset_mock()
+            wrapper.search(text)
+            return wrapper._source.query.call_args_list.copy()
+
+        def deliver(queries):
+            for call in queries:
+                query, _, _, callback = call.args
+                cursor = db.query(query.replace('dbus:test', 'private:music'), None)
+                while cursor.next(None):
+                    result = Grl.Media.audio_new()
+                    result.set_id(cursor.get_string(1)[0])
+                    callback(None, 0, result, 1, None)
+                cursor.close()
+                callback(None, 0, None, 0, None)
+
+        stale = submit('Monty')
+        deliver(submit('FeTTy'))
+        deliver(stale)
+        self.assertEqual(list(view._artist_model), [artist])
+        self.assertEqual(list(view._album_model), [album])
+        self.assertEqual(list(view._model), [duet])
+        deliver(submit('679'))
+        self.assertEqual(list(view._model), [track])
+        self.assertFalse(view._artist_header.props.visible)
+        self.assertFalse(view._album_header.props.visible)
+        deliver(submit('cafe'))
+        self.assertEqual(list(view._album_model), [other])
+        self.assertFalse(view._songs_header.props.visible)
+        deliver(submit('Guest'))
+        self.assertEqual(view.props.search_state, Search.State.NO_RESULT)
+
+    def test_generic_song_search_ignores_artist_source_and_late_results(self):
+        source = Mock()
+        source.props.source_name = 'Fetty'
+        wrapper = GrlSearchWrapper(source, self.app)
+        song = self.song('679 (feat. Monty)', artist='Fetty Wap')
+        wrapper.search('fetty')
+        stale = source.search.call_args.args[-1]
+        wrapper.search('679')
+        wrapper.search('fetty')
+        current = source.search.call_args.args[-1]
+        current(source, 1, song.props.media, 0, None)
+        duet = self.song('Duet (feat. Fetty Wap)')
+        stale(source, 0, duet.props.media, 0, None)
+        self.assertEqual(len(self.core.props.songs_search), 0)
+        current(source, 1, duet.props.media, 0, None)
+        self.assertEqual(len(self.core.props.songs_search), 1)
+        self.assertEqual(self.core.props.songs_search[0].props.title,
+                         'Duet (feat. Fetty Wap) (Fetty)')
 
     def test_search_previews_survive_resizing_before_results_are_visible(self):
         view = self.search_view()

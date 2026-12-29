@@ -22,11 +22,14 @@
 # code, but you are not obligated to do so.  If you do not wish to do so,
 # delete this exception statement from your version.
 
+import unicodedata
+
 import gi
 gi.require_versions({"Grl": "0.3"})
 from gi.repository import Gio, Grl, Gtk, GObject
 
 from gnomemusic.coresong import CoreSong
+from gnomemusic.utils import normalize_caseless
 
 
 class GrlSearchWrapper(GObject.GObject):
@@ -72,11 +75,10 @@ class GrlSearchWrapper(GObject.GObject):
         self._song_search_proxy = coremodel.props.songs_search_proxy
 
         self._song_search_store = Gio.ListStore.new(CoreSong)
-        # FIXME: Workaround for adding the right list type to the proxy
-        # list model.
+        # The proxy expects a FilterListModel. The callback filters results
+        # before inserting them, so pass through all rows in the store.
         self._song_search_model = Gtk.FilterListModel.new(
-            self._song_search_store)
-        self._song_search_model.set_filter(Gtk.AnyFilter())
+            self._song_search_store, None)
         self._song_search_proxy.append(self._song_search_model)
 
         self._fast_options = Grl.OperationOptions()
@@ -89,18 +91,25 @@ class GrlSearchWrapper(GObject.GObject):
 
         :param str text: The text to search
         """
-        with self._song_search_store.freeze_notify():
-            self._song_search_store.remove_all()
+        request = self._search_request = object()
+        term = normalize_caseless(text)
+        self._song_search_store.remove_all()
 
         def _search_result_cb(source, op_id, media, remaining, error):
             if error:
                 self._log.warning("Error: {}".format(error))
                 return
 
-            if not media:
+            if not media or request is not self._search_request:
                 return
 
+            # Generic sources can match any field. Check the title before
+            # appending the source label so its name never produces a hit.
             coresong = CoreSong(self._application, media)
+            title = normalize_caseless(coresong.props.title)
+            if term not in title and term not in ''.join(
+                    char for char in title if not unicodedata.combining(char)):
+                return
             coresong.props.title = (
                 coresong.props.title + " (" + source.props.source_name + ")")
 

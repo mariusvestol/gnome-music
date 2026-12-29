@@ -926,243 +926,78 @@ class GrlTrackerWrapper(GObject.GObject):
             query, metadata_keys, self._fast_options, _callback)
 
     def search(self, text: str) -> None:
-        # FIXME: Searches are limited to not bog down the UI with
-        # widget creation ({List,Flow}Box limitations). The limit is
-        # arbitrarily set to 50 and set in the Tracker query. It should
-        # be possible to set it through Grilo options instead. This
-        # does not work as expected and needs further investigation.
-        term: str = Tracker.sparql_escape_string(
+        """Match each result by the name displayed in its own section."""
+        self._search_request = object()
+        term = Tracker.sparql_escape_string(
             GLib.utf8_normalize(
                 GLib.utf8_casefold(text, -1), -1, GLib.NormalizeMode.NFKD))
 
-        # Artist search
-        self._notificationmanager.push_loading()
+        # Use the same artist identity and name as _initial_artists_fill.
+        self._search_section(self._artists_search, term, """
+            ?song a nmm:MusicPiece ; nmm:musicAlbum ?album ; nmm:artist ?artist .
+            OPTIONAL { ?album a nmm:MusicAlbum ; nmm:albumArtist ?album_artist . }
+            BIND(COALESCE(?album_artist, ?artist) AS ?id)
+            BIND(COALESCE(nmm:artistName(?album_artist),
+                          nmm:artistName(?artist)) AS ?name)
+        """)
+        self._search_section(self._albums_search, term, """
+            ?song a nmm:MusicPiece ; nmm:musicAlbum ?id .
+            ?id a nmm:MusicAlbum ; nie:title ?name .
+        """)
+        self._search_section(self._songs_search, term, """
+            ?song a nmm:MusicPiece ; nie:title ?name .
+            BIND(?song AS ?id)
+        """, songs=True)
 
-        query = """
-        SELECT
-            ?type ?id
-        WHERE {
-            SERVICE <dbus:%(miner_fs_busname)s> {
-                GRAPH tracker:Audio {
-                    SELECT DISTINCT
-                        %(media_type)s AS ?type
-                        COALESCE(?album_artist, ?artist) AS ?id
-                    WHERE {
-                        ?song a nmm:MusicPiece ;
-                                nmm:musicAlbum ?album ;
-                                nmm:artist ?artist .
-                        OPTIONAL {
-                            ?album a nmm:MusicAlbum ;
-                                     nmm:albumArtist ?album_artist .
-                        }
-                        BIND(COALESCE(nmm:artistName(?album_artist),
-                                      nmm:artistName(?artist)) AS ?artist_bind)
-                        BIND(tracker:normalize(nmm:artistName(
-                                 nmm:albumArtist(?artist_bind)), 'nfkd')
-                             AS ?match1) .
-                        BIND(tracker:normalize(
-                                 nmm:artistName(nmm:artist(?song)), 'nfkd')
-                             AS ?match2) .
-                        BIND(tracker:normalize(nmm:composer(?song), 'nfkd')
-                             AS ?match4) .
+    def _search_section(
+            self, model: Gtk.FilterListModel, term: str, pattern: str, *,
+            songs: bool = False) -> None:
+        from gi.repository import Gtk
+
+        # Album and artist previews are sliced. Songs create one widget per
+        # match, so keep their existing limit and apply it after title matching.
+        media_type = Grl.MediaType.AUDIO if songs else Grl.MediaType.CONTAINER
+        query = f"""
+        SELECT ?type ?id WHERE {{
+            SERVICE <dbus:{self._tracker_wrapper.props.miner_fs_busname}> {{
+                GRAPH tracker:Audio {{
+                    SELECT DISTINCT {int(media_type)} AS ?type ?id
+                    WHERE {{
+                        {pattern}
+                        BIND(tracker:normalize(?name, 'nfkd') AS ?normalized)
                         FILTER (
-                            CONTAINS(tracker:case-fold(
-                                tracker:unaccent(?match1)), "%(name)s")
-                            || CONTAINS(tracker:case-fold(?match1), "%(name)s")
+                            CONTAINS(tracker:case-fold(?normalized), "{term}")
                             || CONTAINS(tracker:case-fold(
-                                tracker:unaccent(?match2)), "%(name)s")
-                            || CONTAINS(tracker:case-fold(?match2), "%(name)s")
-                            || CONTAINS(tracker:case-fold(
-                                tracker:unaccent(?match4)), "%(name)s")
-                            || CONTAINS(tracker:case-fold(?match4), "%(name)s")
+                                tracker:unaccent(?normalized)), "{term}")
                         )
-                        %(location_filter)s
-                    }
-                    LIMIT 50
-                }
-            }
-        }
-        """.replace('\n', ' ').strip() % {
-            "miner_fs_busname": self._tracker_wrapper.props.miner_fs_busname,
-            "media_type": int(Grl.MediaType.AUDIO),
-            'location_filter': self._tracker_wrapper.location_filter(),
-            'name': term
-        }
+                        {self._tracker_wrapper.location_filter()}
+                    }}
+                    {'LIMIT 50' if songs else ''}
+                }}
+            }}
+        }}
+        """.replace('\n', ' ').strip()
 
-        artist_filter_ids: List[str] = []
+        request = self._search_request
+        matches = set()
 
-        def artist_filter(coreartist: CoreArtist) -> bool:
-            return coreartist.media.get_id() in artist_filter_ids
-
-        def artist_search_cb(
-                source: Grl.Source, op_id: int, media: Optional[Grl.Media],
-                remaining: int, error: Optional[GLib.Error]) -> None:
+        def on_result(source, op_id, media, remaining, error):
             if error:
-                self._log.warning("Error: {}".format(error))
-                self._notificationmanager.pop_loading()
+                self._log.warning(f"Search failed: {error}")
+            elif media:
+                matches.add(media.get_id())
                 return
 
-            if not media:
-                from gi.repository import Gtk
-                custom_filter = Gtk.CustomFilter()
-                custom_filter.set_filter_func(artist_filter)
-                self._artists_search.set_filter(custom_filter)
-                self._notificationmanager.pop_loading()
-                return
+            # A slow response to an earlier keystroke must not replace the
+            # results of a newer search.
+            if request is self._search_request:
+                model.set_filter(Gtk.CustomFilter.new(
+                    lambda item: item.props.media.get_id() in matches))
+            self._notificationmanager.pop_loading()
 
-            artist_filter_ids.append(media.get_id())
-
-        self.props.source.query(
-            query, [Grl.METADATA_KEY_ID], self._fast_options, artist_search_cb)
-
-        # Album search
         self._notificationmanager.push_loading()
-
-        query = """
-        SELECT
-            ?type ?id
-        WHERE {
-            SERVICE <dbus:%(miner_fs_busname)s> {
-                GRAPH tracker:Audio {
-                    SELECT DISTINCT
-                        %(media_type)s AS ?type
-                        nmm:musicAlbum(?song) AS ?id
-                    WHERE {
-                        ?song a nmm:MusicPiece .
-                        BIND(tracker:normalize(
-                                 nie:title(nmm:musicAlbum(?song)), 'nfkd')
-                             AS ?match1) .
-                        BIND(tracker:normalize(
-                                 nmm:artistName(nmm:artist(?song)), 'nfkd')
-                             AS ?match2) .
-                        BIND(tracker:normalize(nmm:composer(?song), 'nfkd')
-                             AS ?match4) .
-                        FILTER (
-                            CONTAINS(tracker:case-fold(
-                                tracker:unaccent(?match1)), "%(name)s")
-                            || CONTAINS(tracker:case-fold(?match1), "%(name)s")
-                            || CONTAINS(tracker:case-fold(
-                                tracker:unaccent(?match2)), "%(name)s")
-                            || CONTAINS(tracker:case-fold(?match2), "%(name)s")
-                            || CONTAINS(tracker:case-fold(
-                                tracker:unaccent(?match4)), "%(name)s")
-                            || CONTAINS(tracker:case-fold(?match4), "%(name)s")
-                        )
-                        %(location_filter)s
-                    }
-                    LIMIT 50
-                }
-            }
-        }
-        """.replace('\n', ' ').strip() % {
-            "miner_fs_busname": self._tracker_wrapper.props.miner_fs_busname,
-            "media_type": int(Grl.MediaType.CONTAINER),
-            'location_filter': self._tracker_wrapper.location_filter(),
-            'name': term
-        }
-
-        album_filter_ids: List[str] = []
-
-        def album_filter(corealbum: CoreAlbum) -> bool:
-            return corealbum.media.get_id() in album_filter_ids
-
-        def albums_search_cb(
-                source: Grl.Source, op_id: int, media: Optional[Grl.Media],
-                remaining: int, error: Optional[GLib.Error]) -> None:
-            if error:
-                self._log.warning("Error: {}".format(error))
-                self._notificationmanager.pop_loading()
-                return
-
-            if not media:
-                from gi.repository import Gtk
-                custom_filter = Gtk.CustomFilter()
-                custom_filter.set_filter_func(album_filter)
-                self._albums_search.set_filter(custom_filter)
-                self._notificationmanager.pop_loading()
-                return
-
-            album_filter_ids.append(media.get_id())
-
         self.props.source.query(
-            query, [Grl.METADATA_KEY_ID], self._fast_options, albums_search_cb)
-
-        # Song search
-        self._notificationmanager.push_loading()
-
-        query = """
-        SELECT
-            ?type ?id
-        WHERE {
-            SERVICE <dbus:%(miner_fs_busname)s> {
-                GRAPH tracker:Audio {
-                    SELECT DISTINCT
-                        %(media_type)s AS ?type
-                        ?song AS ?id
-                    WHERE {
-                        ?song a nmm:MusicPiece .
-                        BIND(tracker:normalize(
-                                 nie:title(nmm:musicAlbum(?song)), 'nfkd')
-                             AS ?match1) .
-                        BIND(tracker:normalize(
-                                 nmm:artistName(nmm:artist(?song)), 'nfkd')
-                             AS ?match2) .
-                        BIND(tracker:normalize(
-                            nie:title(?song), 'nfkd') AS ?match3) .
-                        BIND(tracker:normalize(nmm:composer(?song), 'nfkd')
-                             AS ?match4) .
-                        FILTER (
-                            CONTAINS(tracker:case-fold(
-                                tracker:unaccent(?match1)), "%(name)s")
-                            || CONTAINS(tracker:case-fold(?match1), "%(name)s")
-                            || CONTAINS(tracker:case-fold(
-                                tracker:unaccent(?match2)), "%(name)s")
-                            || CONTAINS(tracker:case-fold(?match2), "%(name)s")
-                            || CONTAINS(tracker:case-fold(
-                                tracker:unaccent(?match3)), "%(name)s")
-                            || CONTAINS(tracker:case-fold(?match3), "%(name)s")
-                            || CONTAINS(tracker:case-fold(
-                                tracker:unaccent(?match4)), "%(name)s")
-                            || CONTAINS(tracker:case-fold(?match4), "%(name)s")
-                        )
-                        %(location_filter)s
-                    }
-                    LIMIT 50
-                }
-            }
-        }
-        """.replace('\n', ' ').strip() % {
-            "miner_fs_busname": self._tracker_wrapper.props.miner_fs_busname,
-            "media_type": int(Grl.MediaType.AUDIO),
-            'location_filter': self._tracker_wrapper.location_filter(),
-            'name': term
-        }
-
-        filter_ids: List[str] = []
-
-        def songs_filter(coresong: CoreSong) -> bool:
-            return coresong.media.get_id() in filter_ids
-
-        def songs_search_cb(
-                source: Grl.Source, op_id: int, media: Optional[Grl.Media],
-                remaining: int, error: Optional[GLib.Error]) -> None:
-            if error:
-                self._log.warning("Error: {}".format(error))
-                self._notificationmanager.pop_loading()
-                return
-
-            if not media:
-                from gi.repository import Gtk
-                custom_filter = Gtk.CustomFilter()
-                custom_filter.set_filter_func(songs_filter)
-                self._songs_search.set_filter(custom_filter)
-                self._notificationmanager.pop_loading()
-                return
-
-            filter_ids.append(media.get_id())
-
-        self.props.source.query(
-            query, [Grl.METADATA_KEY_ID], self._fast_options, songs_search_cb)
+            query, [Grl.METADATA_KEY_ID], self._fast_options, on_result)
 
     def _get_album_for_media_id_query(
             self, media_id: str, song: bool = True) -> str:
