@@ -19,6 +19,7 @@ from gnomemusic.librarybrowse import LibraryBrowse
 from gnomemusic.playlistart import (
     BUILTIN_COVERS, PlaylistCover, cover_uri, import_cover, set_cover)
 from gnomemusic.widgets.playlistcontrols import PlaylistControls
+from gnomemusic.widgets.playlistdialog import PlaylistDialog
 from gnomemusic.views.libraryview import LibraryView
 from gnomemusic.widgets.favoritebutton import FavoriteButton
 from gnomemusic.widgets.playlistnavigationpage import PlaylistNavigationPage
@@ -45,6 +46,83 @@ class LibraryFeaturesTests(unittest.TestCase):
         fixture.LibraryBrowseTests.tearDown(self)
         self.cover_path.stop()
         self.temp.cleanup()
+
+    def test_playlist_picker_toggles_each_row_and_only_adds_on_confirm(self):
+        tracks = [self.song('One'), self.song('Two')]
+        for i in range(3):
+            self.playlist(f'urn:playlist:{i}', f'List {i}').add_songs = Mock()
+        host = Adw.Window(default_width=800, default_height=700)
+        self.addCleanup(host.destroy)
+        host.present()
+        dialog = PlaylistDialog(self.app, tracks)
+        dialog.present(host)
+        spin(.15)
+        first, second, third = dialog._listbox
+        self.assertFalse(any(r.props.selected for r in dialog._listbox))
+        self.assertFalse(dialog._select_button.props.sensitive)
+        first.activate()
+        self.assertTrue(dialog._select_button.props.sensitive)
+        first.activate()
+        self.assertFalse(dialog._select_button.props.sensitive)
+        second.activate()
+        first.activate()
+        third.activate()
+        first.activate()
+        dialog._new_playlist_entry.grab_focus()
+        self.assertEqual([r.props.selected for r in dialog._listbox],
+                         [False, True, True])
+        for row in dialog._listbox:
+            row.props.playlist.add_songs.assert_not_called()
+        dialog._select_button.emit('clicked')
+        first.props.playlist.add_songs.assert_not_called()
+        for row in (second, third):
+            row.props.playlist.add_songs.assert_called_once_with(tracks)
+
+    def test_playlist_creation_preserves_choices_and_cancel_adds_no_songs(self):
+        def create(title, callback):
+            created = self.playlist('urn:playlist:new', title)
+            created.add_songs = Mock()
+            callback(created)
+
+        self.app.props.coregrilo.create_playlist = create
+        self.playlist('urn:playlist:old').add_songs = Mock()
+        dialog = PlaylistDialog(self.app, [self.song('Song')])
+        host = Adw.Window(default_width=800, default_height=700)
+        self.addCleanup(host.destroy)
+        host.present()
+        dialog.present(host)
+        dialog._listbox.get_row_at_index(0).activate()
+        dialog._new_playlist_entry.props.text = 'New & Old'
+        dialog._new_playlist_button.emit('clicked')
+        rows = list(dialog._listbox)
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(row.props.selected for row in rows))
+        dialog._cancel_button.emit('clicked')
+        for row in rows:
+            row.props.playlist.add_songs.assert_not_called()
+
+    def test_first_playlist_waits_for_add_and_can_be_unchecked(self):
+        tracks = [self.song('First track')]
+        dialog = PlaylistDialog(self.app, tracks)
+        host = Adw.Window(default_width=800, default_height=700)
+        self.addCleanup(host.destroy)
+        host.present()
+        dialog.present(host)
+        self.app.props.coregrilo.create_playlist = Mock()
+        dialog._first_playlist_entry.props.text = 'First'
+        dialog._first_playlist_button.emit('clicked')
+        _, created = self.app.props.coregrilo.create_playlist.call_args.args
+        playlist = self.playlist('urn:playlist:first', 'First')
+        playlist.add_songs = Mock()
+        created(playlist)
+        row = dialog._listbox.get_row_at_index(0)
+        self.assertTrue(row.props.selected)
+        playlist.add_songs.assert_not_called()
+        row.activate()
+        self.assertFalse(dialog._select_button.props.sensitive)
+        row.activate()
+        dialog._select_button.emit('clicked')
+        playlist.add_songs.assert_called_once_with(tracks)
 
     def test_sidebar_and_pill_share_destinations_and_live_playlist_rows(self):
         visits = []

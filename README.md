@@ -114,9 +114,11 @@ the existing GTK/libadwaita interface and adds:
   queue, volume and seek bar. Radio uses live artwork and the station fallback.
   Audiobooks offer chapter names, speed, 15-second skips and an optional
   current passage when a timed transcript is available.
-- **Up Next**: show the queue with the list button or Ctrl+J; drag upcoming
-  songs to reorder them, use the row menu to move/remove them, or clear
-  upcoming songs. A small gap separates your manual choices from the album
+- **Up Next** opens with the list button or Ctrl+J. Drag songs from search
+  or your library onto the insertion line, or drop in empty space to append
+  to the manual queue. Drag a queued row to reorder it or press Escape to
+  cancel the drag. The row menu also lets you move or remove a song.
+  A small gap separates your choices from the album
   or playlist's remaining tracks. **Add to Queue** appends to the manual part;
   **Play Next** inserts at its front. Drag a track onto the gap or a manual
   row to move it into that part, or back below the gap to make it automatic.
@@ -148,7 +150,11 @@ the existing GTK/libadwaita interface and adds:
   using existing metadata and bounded recent-start history. It runs when
   needed, with no network requests, new services or background timers.
 - **Song menus**: right-click a song for Play Next, Add to Queue, Go to Album,
-  Add to Playlist, or Star. The existing three-dot button opens the same menu.
+  Add to Playlist, or Star. The menu opens at the pointer. The three-dot
+  button opens it next to the button. **Add to Playlist** starts with no
+  selections. Click any row to check or uncheck it, then click **Add** to
+  send the songs to every checked playlist. **Create** checks a new list
+  alongside your other choices.
   The currently playing song has a star and a three-dot menu in both the
   player bar and the queue's Now Playing section. Click the cover in the
   player bar to open the current album. Right-click the cover or title for

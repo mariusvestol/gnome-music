@@ -4,6 +4,7 @@ from gettext import gettext as _
 from gi.repository import GObject, Gtk
 
 from gnomemusic.signals import connect_weak
+from gnomemusic.widgets.songinteraction import popup_at_pointer
 from gnomemusic.widgets.songwidgetmenu import SongWidgetMenu
 from gnomemusic.widgets.startoggle import StarToggle
 
@@ -85,4 +86,4 @@ class CurrentSongControls(Gtk.Box):
 
     def _on_right_click(self, gesture, presses, x, y):
         if self._song is not None:
-            self._menu_button.popup()
+            popup_at_pointer(self._menu_button, gesture.get_widget(), x, y)

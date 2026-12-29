@@ -26,6 +26,15 @@ class QueueOrderTests(unittest.TestCase):
         self.assertEqual(plan(Action.CLEAR, 8, 2, 3), Edit(2, 6, 2, 0, False))
         self.assertEqual(plan(Action.APPEND, 0, 0, 0), Edit(0, 0, 0, 1, False))
 
+    def test_insert_into_either_section_at_the_gap(self):
+        self.assertEqual(plan(Action.INSERT, 6, 2, 2, target=4, manual=True),
+                         Edit(4, 0, 4, 3, False))
+        self.assertEqual(plan(Action.INSERT, 6, 2, 2, target=4, manual=False),
+                         Edit(4, 0, 4, 2, False))
+        for target, manual in ((1, True), (5, True), (3, False), (7, False)):
+            self.assertIsNone(plan(Action.INSERT, 6, 2, 2, target=target,
+                                   manual=manual))
+
     def test_moving_across_gap_preserves_selected_section(self):
         self.assertEqual(plan(Action.MOVE, 6, 2, 2, 5, 2), Edit(2, 4, 2, 3, True))
         self.assertEqual(plan(Action.MOVE, 6, 2, 2, 2, 6), Edit(2, 4, 5, 1, False))
@@ -55,6 +64,8 @@ class QueueOrderTests(unittest.TestCase):
             edits = [(op, 0, 0, None)
                      for op in (Action.APPEND, Action.PLAY_NEXT, Action.CLEAR)]
             edits.extend((Action.REMOVE, i, 0, None) for i in positions)
+            edits.extend((Action.INSERT, 0, i, manual) for i in positions
+                         for manual in (False, True, None))
             edits.extend((Action.MOVE, *move) for move in moves)
             for first in positions:
                 for count in range(n - first + 1):

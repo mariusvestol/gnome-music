@@ -26,7 +26,7 @@ os.environ['GSETTINGS_BACKEND'] = 'memory'
 os.environ.setdefault('GSETTINGS_SCHEMA_DIR', str(Path(__file__).resolve().parents[1] / '.local-build'))
 import gi
 gi.require_versions({'Gtk': '4.0', 'Adw': '1', 'Gst': '1.0', 'Grl': '0.3'})
-from gi.repository import Adw, Gio, GLib, Grl, Gst, Gtk
+from gi.repository import Adw, Gio, GLib, Graphene, Grl, Gst, Gtk
 Adw.init()
 Gst.init(None)
 Grl.init(None)
@@ -285,6 +285,16 @@ class QueueAudioTests(unittest.TestCase):
             self.assertFalse(row.props.menu.get_mapped())
             click.emit('released', 1, 10., 10.)
             self.assertTrue(row.props.menu.get_mapped())
+            anchored, rect = row.props.menu.get_pointing_to()
+            self.assertTrue(anchored)
+            ok, point = row._menu_button.compute_point(
+                row, Graphene.Point().init(rect.x, rect.y))
+            self.assertTrue(ok)
+            self.assertAlmostEqual(point.x, 10, delta=1)
+            self.assertAlmostEqual(point.y, 10, delta=1)
+            row.props.menu.popdown()
+            row._menu_button.popup()
+            self.assertFalse(row.props.menu.get_pointing_to()[0])
             row.props.menu.popdown()
         finally:
             host.destroy()
@@ -453,6 +463,11 @@ class QueueAudioTests(unittest.TestCase):
                 self.player.enqueue(rng.choice(self.songs), play_next=rng.choice([True, False]))
             elif action == 1:
                 self.player.remove_queue_song(rng.randrange(1, n))
+            elif action == 2 and n < 20:
+                end = 1 + len(self.player.manual_queue_songs())
+                manual = rng.choice((True, False))
+                slot = rng.randint(1, end) if manual else rng.randint(end, n)
+                self.player.enqueue_at(rng.choice(self.songs), slot, manual=manual)
             else:
                 self.player.move_queue_song(rng.randrange(1, n), rng.randrange(1, n+1),
                                             rng.choice([None, True, False]))
@@ -463,6 +478,12 @@ class QueueAudioTests(unittest.TestCase):
             if len(manual) < len(songs):
                 expected.insert(len(manual), (id(None), True))
             self.assertEqual([(id(e.song), e.manual) for e in panel._entries], expected)
+            for entry in panel._entries:
+                index = panel._position(entry)
+                if entry.song is None:
+                    self.assertEqual(index, 1 + len(manual))
+                else:
+                    self.assertIs(songs[index - 1], entry.song)
         self.player.clear_queue()
         self.assertEqual(len(panel._entries), 0)
 
@@ -829,6 +850,75 @@ class QueueAudioTests(unittest.TestCase):
         self.assertEqual(list(source), self.songs)
         self.assertTrue(spin(2, lambda: self.player.props.state == Playback.PLAYING))
 
+    def test_library_drop_copies_song_to_chosen_slot_without_changing_source(self):
+        from gnomemusic.widgets.queuepanel import QueuePanel
+        core, results, _ = self._start_search_playback()
+        self.app.props.player = self.player
+        self.app.props.window = Mock()
+        for song in self.songs:
+            song._thumbnail = 'generic'
+        self.app.props.coregrilo.get_song_art = Mock()
+        panel = QueuePanel(self.app, self.app.props.window)
+        row = SongWidget(self.songs[1], show_artist_and_album=True)
+        gap, automatic = panel._entries
+        self.assertTrue(panel._drop_song(row, gap))
+        spin()
+        manual = self.player.manual_queue_songs()[0]
+        self.assertIsNot(manual, row.props.coresong)
+        self.assertIs(manual.props.media, row.props.coresong.props.media)
+        self.assertTrue(panel._drop_song(row, panel._entries[0]))
+        spin()
+        first, second = self.player.manual_queue_songs()
+        self.assertIs(second, manual)
+        self.assertTrue(panel._drop_song(row, automatic, after=True))
+        spin()
+        tail = self.player.queue_songs()[-1]
+        self.assertIsNot(tail, manual)
+        self.assertEqual([e.song for e in panel._entries],
+                         [first, second, None, automatic.song, tail])
+        self.assertEqual(self.player.manual_queue_songs(), [first, second])
+        self.assertEqual(list(results), self.songs[:2])
+        self.assertIs(self.player.props.current_song, self.songs[0])
+
+    def test_empty_queue_drop_and_reordering_in_both_directions(self):
+        from gnomemusic.widgets.queuepanel import QueuePanel
+        self.app.props.player = self.player
+        self.app.props.window = Mock()
+        self.app.props.coregrilo.get_song_art = Mock()
+        self.player.clear_queue()
+        panel = QueuePanel(self.app, self.app.props.window)
+        for song in self.songs:
+            self.assertTrue(panel._drop_song(SongWidget(song), None))
+            spin()
+        one, two, three = self.player.manual_queue_songs()
+        self.assertTrue(panel._drop_song(panel._entries[0], panel._entries[2],
+                                         after=True))
+        spin()
+        self.assertEqual(self.player.manual_queue_songs(), [two, three, one])
+        self.assertTrue(panel._drop_song(panel._entries[2], panel._entries[0]))
+        spin()
+        self.assertEqual(self.player.manual_queue_songs(), [one, two, three])
+        self.assertIsNone(self.player.props.current_song)
+
+    def test_drop_skips_a_song_that_started_playing_during_drag(self):
+        from gnomemusic.widgets.queuepanel import QueuePanel
+        self.app.props.player = self.player
+        self.app.props.window = Mock()
+        for song in self.songs:
+            song._thumbnail = 'generic'
+        self.start()
+        panel = QueuePanel(self.app, self.app.props.window)
+        gap, next_song, last = panel._entries
+        self.assertTrue(panel._drop_song(next_song, gap))
+        self.assertTrue(panel._drop_song(SongWidget(self.songs[2]), next_song,
+                                         after=True))
+        self.player.play_queue_position(1)
+        spin()
+        self.assertEqual(self.player.queue_songs(), self.songs)
+        self.assertEqual(self.player.manual_queue_songs(), [])
+        self.assertIs(self.player.props.current_song, self.songs[1])
+        self.assertIs(panel._entries[-1], last)
+
     def test_dragging_to_manual_gap_preserves_song_on_source_change(self):
         from gnomemusic.widgets.queuepanel import QueuePanel
         core, results, filtered = self._start_search_playback()
@@ -840,8 +930,7 @@ class QueueAudioTests(unittest.TestCase):
         gap = panel._entries[0]
         automatic = panel._entries[1]
         self.assertIsNone(gap.song)
-        item = SimpleNamespace(props=SimpleNamespace(item=gap))
-        self.assertTrue(panel._drop(None, automatic, 0, 0, item))
+        self.assertTrue(panel._drop_song(automatic, gap))
         self.assertEqual(self.player.manual_queue_songs(), [])
         self.assertTrue(spin(1, lambda: len(self.player.manual_queue_songs()) == 1))
         promoted = self.player.manual_queue_songs()[0]
@@ -864,8 +953,7 @@ class QueueAudioTests(unittest.TestCase):
         self.assertEqual(promoted.props.state, SongWidget.State.UNPLAYED)
         # Dragging back below the gap makes it part of the replaceable tail.
         manual = panel._entries[0]
-        item.props.item = panel._entries[2]
-        self.assertTrue(panel._drop(None, manual, 0, 0, item))
+        self.assertTrue(panel._drop_song(manual, panel._entries[2]))
         self.assertTrue(spin(1, lambda: not self.player.manual_queue_songs()))
         core.props.active_core_object = self.songs[1]
         self.player.play(self.songs[1])

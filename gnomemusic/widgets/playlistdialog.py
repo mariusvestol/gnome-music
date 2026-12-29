@@ -23,12 +23,12 @@
 # delete this exception statement from your version.
 
 from __future__ import annotations
-from typing import List, Optional
+from typing import List
 import typing
 
 from gi.repository import Adw, Gtk
 
-from gnomemusic.grilowrappers.grltrackerplaylists import Playlist
+from gnomemusic.signals import connect_weak
 from gnomemusic.widgets.playlistdialogrow import PlaylistDialogRow
 if typing.TYPE_CHECKING:
     from gnomemusic.application import Application
@@ -38,7 +38,7 @@ if typing.TYPE_CHECKING:
 
 @Gtk.Template(resource_path="/org/gnome/Music/ui/PlaylistDialog.ui")
 class PlaylistDialog(Adw.Dialog):
-    """Dialog for adding items to a playlist"""
+    """Choose one or more playlists to receive the selected songs."""
 
     __gtype_name__ = 'PlaylistDialog'
 
@@ -67,46 +67,50 @@ class PlaylistDialog(Adw.Dialog):
         super().__init__()
 
         self._coregrilo: CoreGrilo = application.props.coregrilo
-        self._selected_playlist: Optional[Playlist] = None
         self._selected_songs = selected_songs
 
         self._add_playlist_button = None
         self._add_playlist_entry = None
 
-        self._user_playlists_available = False
+        self._creating = False
+        playlists = application.props.coremodel.props.user_playlists_sort
+        self._listbox.bind_model(playlists, self._create_playlist_row)
+        connect_weak(playlists, 'items-changed', self._set_view, after=True)
+        self._set_view(playlists)
 
-        coremodel = application.props.coremodel
-        self._listbox.bind_model(
-            coremodel.props.user_playlists_sort, self._create_playlist_row)
-
-        self._set_view()
-
-    def _set_view(self):
-        if self._user_playlists_available:
-            self._normal_box.show()
+    def _set_view(self, playlists, *args):
+        if playlists.get_n_items():
+            self._normal_box.props.visible = True
             self._add_playlist_stack.props.visible_child = self._normal_box
             self._add_playlist_button = self._new_playlist_button
             self._add_playlist_entry = self._new_playlist_entry
             self._toolbar_view.props.reveal_bottom_bars = True
         else:
-            self._empty_box.show()
+            self._empty_box.props.visible = True
             self._add_playlist_stack.props.visible_child = self._empty_box
             self._add_playlist_button = self._first_playlist_button
             self._add_playlist_entry = self._first_playlist_entry
             self._toolbar_view.props.reveal_bottom_bars = False
+        self._update_add_button()
 
     def _create_playlist_row(self, playlist):
         """Adds (non-smart only) playlists to the model"""
-        self._user_playlists_available = True
-        self._set_view()
-
         row = PlaylistDialogRow(playlist)
-
+        connect_weak(row, 'notify::selected', self._update_add_button)
         return row
+
+    def _update_add_button(self, *args):
+        self._select_button.props.sensitive = not self._creating and any(
+            row.props.selected for row in self._listbox)
 
     @Gtk.Template.Callback()
     def _on_selection(self, select_button):
-        self._selected_playlist.add_songs(self._selected_songs)
+        playlists = [row.props.playlist for row in self._listbox
+                     if row.props.selected]
+        if not playlists:
+            return
+        for playlist in playlists:
+            playlist.add_songs(self._selected_songs)
         self.force_close()
 
     @Gtk.Template.Callback()
@@ -114,40 +118,33 @@ class PlaylistDialog(Adw.Dialog):
         self.force_close()
 
     @Gtk.Template.Callback()
-    def _on_selected_rows_changed(self, klass):
-        self._add_playlist_entry.props.text = ""
-        self._add_playlist_button.props.sensitive = False
-        selected_row = self._listbox.get_selected_row()
-        if selected_row is not None:
-            self._selected_playlist = selected_row.props.playlist
-        self._select_button.props.sensitive = selected_row is not None
-
-        for row in self._listbox:
-            row.props.selected = (row == selected_row)
-
-    @Gtk.Template.Callback()
     def _on_editing_done(self, sender, data=None):
-        def select_and_close_dialog(playlist):
+        entry = self._add_playlist_entry
+        text = entry.props.text.strip()
+        if not text or self._creating:
+            return
+
+        def select_created(playlist):
+            self._creating = False
+            entry.props.sensitive = True
+            self._update_add_button()
+            if playlist is None:
+                self._add_playlist_button.props.sensitive = True
+                return
+            entry.props.text = ""
             for row in self._listbox:
                 if row.props.playlist == playlist:
-                    self._listbox.select_row(row)
+                    row.props.selected = True
+                    row.grab_focus()
                     break
 
-            self._selected_playlist.add_songs(self._selected_songs)
-            self.force_close()
-
-        text = self._add_playlist_entry.props.text
-        if text:
-            self._coregrilo.create_playlist(text, select_and_close_dialog)
+        self._creating = True
+        self._update_add_button()
+        entry.props.sensitive = False
+        self._add_playlist_button.props.sensitive = False
+        self._coregrilo.create_playlist(text, select_created)
 
     @Gtk.Template.Callback()
     def _on_add_playlist_entry_changed(self, editable, data=None):
-        if editable.props.text:
-            self._add_playlist_button.props.sensitive = True
-        else:
-            self._add_playlist_button.props.sensitive = False
-
-    @Gtk.Template.Callback()
-    def _on_add_playlist_entry_focused(
-            self, controller: Gtk.EventControllerFocus) -> None:
-        self._listbox.unselect_all()
+        self._add_playlist_button.props.sensitive = bool(
+            editable.props.text.strip())

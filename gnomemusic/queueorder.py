@@ -14,6 +14,7 @@ class Action(IntEnum):
     MOVE = 2
     REMOVE = 3
     CLEAR = 4
+    INSERT = 5
 
 
 class Edit(NamedTuple):
@@ -68,6 +69,10 @@ def _python_plan(action, size, first, count, source, target, manual):
         position = first if action == Action.PLAY_NEXT else end
         if size < 0xffffffff:
             return Edit(position, 0, position, count + 1, False)
+    elif action == Action.INSERT:
+        if (size < 0xffffffff and manual is not None
+                and (first <= target <= end if manual else end <= target <= size)):
+            return Edit(target, 0, target, count + manual, False)
     elif action == Action.CLEAR:
         if size > first:
             return Edit(first, size - first, first, 0, False)

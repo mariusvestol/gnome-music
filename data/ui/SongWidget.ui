@@ -127,8 +127,8 @@
     </child>
     <child>
       <object class="GtkDragSource" id="_drag_source">
-        <property name="actions">move</property>
-        <property name="propagation-phase">none</property>
+        <property name="actions">copy</property>
+        <property name="propagation-phase">capture</property>
       </object>
     </child>
     <child>

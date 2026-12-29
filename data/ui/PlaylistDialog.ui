@@ -2,8 +2,8 @@
 <interface>
   <requires lib="gtk" version="4.0"/>
   <template class="PlaylistDialog" parent="AdwDialog">
-    <property name="width_request">400</property>
-    <property name="height_request">500</property>
+    <property name="content-width">400</property>
+    <property name="content-height">500</property>
     <property name="focusable">False</property>
     <property name="child">
       <object class="AdwToolbarView" id="_toolbar_view">
@@ -52,6 +52,7 @@
             <property name="orientation">vertical</property>
             <child>
               <object class="GtkStack" id="_add_playlist_stack">
+                <property name="vhomogeneous">False</property>
                 <property name="focusable">False</property>
                 <property name="hexpand">True</property>
                 <property name="vexpand">True</property>
@@ -104,11 +105,6 @@
                             <property name="margin-top">18</property>
                             <signal name="activate" handler="_on_editing_done" swapped="no"/>
                             <signal name="changed" handler="_on_add_playlist_entry_changed" swapped="no"/>
-                            <child>
-                              <object class="GtkEventControllerFocus">
-                                <signal name="enter" handler="_on_add_playlist_entry_focused" swapped="no"/>
-                              </object>
-                            </child>
                           </object>
                         </child>
                         <child>
@@ -150,9 +146,8 @@
                         <child>
                           <object class="GtkListBox" id="_listbox">
                             <property name="focusable">True</property>
-                            <property name="selection_mode">single</property>
+                            <property name="selection_mode">none</property>
                             <property name="valign">start</property>
-                            <signal name="selected-rows-changed" handler="_on_selected_rows_changed" swapped="no"/>
                           </object>
                         </child>
                       </object>
@@ -177,16 +172,11 @@
                 <property name="placeholder_text" translatable="yes">New Playlist…</property>
                 <signal name="activate" handler="_on_editing_done" swapped="no"/>
                 <signal name="changed" handler="_on_add_playlist_entry_changed" swapped="no"/>
-                <child>
-                  <object class="GtkEventControllerFocus">
-                    <signal name="enter" handler="_on_add_playlist_entry_focused" swapped="no"/>
-                  </object>
-                </child>
               </object>
             </child>
             <child>
               <object class="GtkButton" id="_new_playlist_button">
-                <property name="label" translatable="yes">Add</property>
+                <property name="label" translatable="yes">Create</property>
                 <property name="sensitive">False</property>
                 <property name="focusable">True</property>
                 <property name="receives_default">False</property>

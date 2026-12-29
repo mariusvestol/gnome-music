@@ -22,21 +22,20 @@
 # code, but you are not obligated to do so.  If you do not wish to do so,
 # delete this exception statement from your version.
 
-from gi.repository import GObject, Gtk
+from gi.repository import Adw, GObject, Gtk
 
 from gnomemusic.grilowrappers.grltrackerplaylists import Playlist
 
 
 @Gtk.Template(resource_path="/org/gnome/Music/ui/PlaylistDialogRow.ui")
-class PlaylistDialogRow(Gtk.ListBoxRow):
+class PlaylistDialogRow(Adw.ActionRow):
 
     __gtype_name__ = "PlaylistDialogRow"
 
     playlist = GObject.Property(type=Playlist, default=None)
     selected = GObject.Property(type=bool, default=False)
 
-    _label = Gtk.Template.Child()
-    _selection_icon = Gtk.Template.Child()
+    _check = Gtk.Template.Child()
 
     def __init__(self, playlist):
         """Create a row of the PlaylistDialog
@@ -46,8 +45,8 @@ class PlaylistDialogRow(Gtk.ListBoxRow):
         super().__init__()
 
         self.props.playlist = playlist
-        self._label.props.label = playlist.props.title
-
+        self.props.title = playlist.props.title
+        self.props.activatable_widget = self._check
         self.bind_property(
-            "selected", self._selection_icon, "visible",
-            GObject.BindingFlags.SYNC_CREATE)
+            "selected", self._check, "active",
+            GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE)

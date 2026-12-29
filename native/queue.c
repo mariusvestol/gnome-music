@@ -4,7 +4,7 @@
 // allocation or mutation of the live model. See gnomemusic/queueorder.py.
 #include <stdint.h>
 
-enum action { APPEND, PLAY_NEXT, MOVE, REMOVE, CLEAR };
+enum action { APPEND, PLAY_NEXT, MOVE, REMOVE, CLEAR, INSERT };
 enum section { INFER = -1, AUTOMATIC, MANUAL };
 enum loop { NO_REPEAT, REPEAT_ONE, REPEAT_ALL };
 
@@ -42,6 +42,14 @@ int music_queue_plan(int action, uint32_t size, uint32_t first,
 
     uint32_t end = first + manual;
     switch (action) {
+    case INSERT:
+        // Either side of the gap can refer to the same absolute position.
+        if (size == UINT32_MAX || target < first || target > size
+                || section < AUTOMATIC || section > MANUAL
+                || (section == MANUAL ? target > end : target < end))
+            return 0;
+        *out = (struct edit){target, 0, target, manual + (section == MANUAL), 0};
+        return 1;
     case APPEND:
     case PLAY_NEXT: {
         if (size == UINT32_MAX)

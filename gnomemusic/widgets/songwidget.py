@@ -32,6 +32,8 @@ from gnomemusic import utils
 from gnomemusic.coresong import CoreSong
 from gnomemusic.signals import connect_weak
 from gnomemusic.utils import SongStateIcon
+from gnomemusic.widgets.songinteraction import (
+    popup_at_pointer, set_drag_preview, song_contents)
 from gnomemusic.widgets.startoggle import StarToggle  # noqa: F401
 
 
@@ -77,7 +79,7 @@ class SongWidget(Gtk.ListBoxRow):
         """Instanciates a SongWidget
 
         :param Corsong coresong: song associated with the widget
-        :param bool can_dnd: allow drag and drop operations
+        :param bool can_dnd: allow reordering within this playlist
         :param bool show_artist_and_album: display artist and album
         """
         super().__init__()
@@ -138,13 +140,12 @@ class SongWidget(Gtk.ListBoxRow):
         if not self.props.coresong.props.is_tracker:
             self._star_toggle.props.visible = False
 
-        self._drag_x = 0.
-        self._drag_y = 0.
-        self._drag_widget: Optional[Gtk.ListBox] = None
+        self._can_reorder = can_dnd
         if can_dnd:
-            capture_phase = Gtk.PropagationPhase.CAPTURE
-            self._drag_source.props.propagation_phase = capture_phase
+            self._drag_source.props.actions |= Gdk.DragAction.MOVE
             self._dnd_icon.props.visible = True
+        else:
+            self._drop_target.props.propagation_phase = Gtk.PropagationPhase.NONE
 
     def do_grab_focus(self):
         if isinstance(self.get_parent(), Gtk.ListBox):
@@ -152,34 +153,29 @@ class SongWidget(Gtk.ListBoxRow):
         # Genre browsing embeds the same controls in a virtualized ListView.
         return Gtk.Widget.do_grab_focus(self)
 
-    def _on_drag_prepare(
-        self, drag_source: Gtk.DragSource, x: float,
-            y: float) -> Gdk.ContentProvider:
-        self._drag_x = x
-        self._drag_y = y
+    def _on_drag_prepare(self, drag_source, x, y):
+        picked = self.pick(x, y, Gtk.PickFlags.DEFAULT)
+        if picked and (picked.get_ancestor(Gtk.MenuButton)
+                       or picked.get_ancestor(Gtk.Button)):
+            return None
+        self._drag_point = (x, y)
         return Gdk.ContentProvider.new_for_value(self)
 
-    def _on_drag_begin(
-            self, drag_source: Gtk.DragSource, drag: Gdk.Drag) -> None:
-        allocation = self.get_allocation()
-        self._drag_widget = Gtk.ListBox()
-        self._drag_widget.set_size_request(allocation.width, allocation.height)
-
-        drag_row = SongWidget(self.props.coresong, False, True)
-        drag_row.props.show_song_number = self.props.show_song_number
-        self._drag_widget.append(drag_row)
-        self._drag_widget.drag_highlight_row(drag_row)
-
-        drag_icon = Gtk.DragIcon.get_for_drag(drag)
-        drag_icon.props.child = self._drag_widget
-        drag.set_hotspot(self._drag_x, self._drag_y)
+    def _on_drag_begin(self, drag_source, drag):
+        # A library row may span the entire window. Carry the compact queue
+        # version instead, with the same cover, title and artist.
+        preview = song_contents(self.props.coresong)
+        preview.props.width_request = 272
+        x, y = self._drag_point
+        set_drag_preview(drag_source, drag, preview, min(x, 240), min(y, 40))
 
     def _on_drop(
             self, target: Gtk.DropTarget,
             source_widget: SongWidget, x: float, y: float) -> bool:
-        self._drag_widget = None
-        self._drag_x = 0.
-        self._drag_y = 0.
+        if (not self._can_reorder or not source_widget._can_reorder
+                or not isinstance(self.get_parent(), Gtk.ListBox)
+                or self.get_parent() is not source_widget.get_parent()):
+            return False
 
         source_position = source_widget.get_index()
         target_position = self.get_index()
@@ -194,7 +190,7 @@ class SongWidget(Gtk.ListBoxRow):
             # Finish the click before mapping a popup on a different native
             # surface; GTK 4.14 otherwise loses track of the pressed widget.
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-            self._menu_button.popup()
+            popup_at_pointer(self._menu_button, self, x, y)
 
     @GObject.Property
     def state(self):

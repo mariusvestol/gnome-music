@@ -56,15 +56,6 @@
   font-weight: bold;
 }
 
-.playlistdialog-row:selected {
-    color: @theme_fg_color;
-    background-color: @theme_insensitive_bg_color;
-}
-
-.playlistdialog-row:selected label {
-    color: @theme_text_color;
-}
-
 /* SearchView */
 .search-header {
   font-weight: bold;

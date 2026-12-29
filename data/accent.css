@@ -91,6 +91,33 @@ rubberband {
   padding: 0 2px;
 }
 
+.song-drag-preview {
+  background: @window_bg_color;
+  color: @window_fg_color;
+  padding: 6px 8px;
+  border-radius: 12px;
+  opacity: 0.88;
+  box-shadow: inset 0 0 0 1px alpha(@window_fg_color, 0.15);
+}
+
+.queue-panel:drop(active) {
+  outline: none;
+  box-shadow: none;
+}
+
+.queue-panel listview > row.queue-drop-before {
+  box-shadow: inset 0 2px @accent_bg_color;
+}
+
+.queue-panel listview > row.queue-drop-after {
+  box-shadow: inset 0 -2px @accent_bg_color;
+}
+
+.queue-panel .queue-drop-add {
+  background-color: alpha(@accent_bg_color, 0.08);
+  border-radius: 10px;
+}
+
 label.accent,
 button.accent:not(:checked),
 button.link,

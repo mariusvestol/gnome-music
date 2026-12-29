@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later WITH GStreamer-exception-2008
 from gettext import gettext as _
 
-from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk
 
-from gnomemusic.coverpaintable import CoverPaintable
-from gnomemusic.utils import ArtSize, DefaultIconType
 from gnomemusic.widgets.currentsongcontrols import CurrentSongControls
 from gnomemusic.widgets.playlistdialog import PlaylistDialog
+from gnomemusic.widgets.songinteraction import (
+    popup_at_pointer, set_drag_preview, song_contents)
+from gnomemusic.widgets.songwidget import SongWidget
 
 
 class QueueEntry(GObject.GObject):
@@ -67,8 +68,7 @@ class QueuePanel(Gtk.Box):
         self._stack = Gtk.Stack(vexpand=True)
         empty = Adw.StatusPage(
             icon_name='view-list-symbolic', title=_('Your Queue Is Empty'),
-            description=_('Right-click a song to play it next '
-                          'or add it to the queue.'))
+            description=_('Drag a song here or choose Add to Queue.'))
         empty.add_css_class('compact')
         self._stack.add_named(empty, 'empty')
         factory = Gtk.SignalListItemFactory()
@@ -84,41 +84,30 @@ class QueuePanel(Gtk.Box):
             vexpand=True, child=self._list)
         self._stack.add_named(scrolled, 'queue')
         self.append(self._stack)
+
+        # One target covers row margins, the manual gap and empty space.
+        self._marker = None
+        drop = Gtk.DropTarget(actions=Gdk.DragAction.COPY | Gdk.DragAction.MOVE)
+        drop.set_gtypes([SongWidget, QueueEntry])
+        drop.connect('enter', self._drag_motion)
+        drop.connect('motion', self._drag_motion)
+        drop.connect('leave', self._clear_marker)
+        drop.connect('drop', self._drop)
+        self.add_controller(drop)
         self._player.connect('queue-changed', self._refresh)
         self._player.connect('song-changed', self._refresh)
         self._refresh()
 
-    def _song_contents(self, song):
-        box = Gtk.Box(spacing=10, hexpand=True)
-        cover = Gtk.Image(pixel_size=40)
-        cover.set_size_request(40, 40)
-        paintable = CoverPaintable.new_for_image(
-            cover, ArtSize.SMALL, DefaultIconType.ALBUM)
-        paintable.props.coreobject = song
-        box.append(cover)
-        labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                         valign=Gtk.Align.CENTER, hexpand=True, spacing=3)
-        title = Gtk.Label(
-            label=song.props.title, xalign=0,
-            ellipsize=Pango.EllipsizeMode.END, max_width_chars=22)
-        title.add_css_class('heading')
-        artist = Gtk.Label(
-            label=song.props.artist, xalign=0,
-            ellipsize=Pango.EllipsizeMode.END, max_width_chars=22)
-        artist.add_css_class('dim-label')
-        artist.add_css_class('caption')
-        labels.append(title)
-        labels.append(artist)
-        box.append(labels)
-        return box
-
     def _position(self, entry):
-        if entry.song is None:
-            first = (self._player.props.position + 1
-                     if self._player.props.queue_song else 0)
-            return first + len(self._player.manual_queue_songs())
-        return next((i for i, song in enumerate(self._player.queue_songs())
-                     if song is entry.song), -1)
+        # Entries identify occurrences, including duplicates. Looking up the
+        # visible entry also rejects a song that has since started playing.
+        found, index = self._entries.find(entry)
+        if not found:
+            return -1
+        first = (self._player.props.position + 1
+                 if self._player.props.queue_song else 0)
+        # Automatic songs have one extra row (the gap) before them.
+        return first + index - (not entry.manual)
 
     def _activate(self, widget, index):
         if self._entries[index].song is not None:
@@ -132,17 +121,28 @@ class QueuePanel(Gtk.Box):
         item._queue_menu = None
         drag = Gtk.DragSource(actions=Gdk.DragAction.MOVE)
 
-        def prepare(*args):
+        def prepare(source, x, y):
             entry = item.props.item
-            if entry is not None and entry.song is not None:
-                return Gdk.ContentProvider.new_for_value(entry)
-            return None
+            if entry is None or entry.song is None:
+                return None
+            source.grab_point = (x, y)
+            return Gdk.ContentProvider.new_for_value(entry)
+
+        def begin(source, drag):
+            # Freeze the actual row before dimming it. The list may reuse
+            # this widget if we scroll during the drag.
+            image = Gtk.WidgetPaintable.new(row).get_current_image()
+            preview = Gtk.Picture(paintable=image, can_shrink=False)
+            set_drag_preview(source, drag, preview, *source.grab_point)
+            row.props.opacity = 0.35
+
+        def end(*args):
+            row.props.opacity = 1
 
         drag.connect('prepare', prepare)
+        drag.connect('drag-begin', begin)
+        drag.connect('drag-end', end)
         row.add_controller(drag)
-        drop = Gtk.DropTarget.new(QueueEntry, Gdk.DragAction.MOVE)
-        drop.connect('drop', self._drop, item)
-        row.add_controller(drop)
         click = Gtk.GestureClick(button=3)
         click.connect('released', self._right_click, item)
         row.add_controller(click)
@@ -150,6 +150,7 @@ class QueuePanel(Gtk.Box):
     def _bind_row(self, factory, item):
         entry = item.props.item
         row = item.props.child
+        row.queue_entry = entry
         boundary = entry.song is None
         item.props.activatable = not boundary
         row.props.margin_top = 0 if boundary else 6
@@ -161,7 +162,7 @@ class QueuePanel(Gtk.Box):
         handle = Gtk.Image(icon_name='list-drag-handle-symbolic')
         handle.add_css_class('dim-label')
         row.append(handle)
-        row.append(self._song_contents(entry.song))
+        row.append(song_contents(entry.song))
         button = Gtk.MenuButton(icon_name='view-more-symbolic',
                                 valign=Gtk.Align.CENTER,
                                 tooltip_text=_('Song Options'))
@@ -203,6 +204,10 @@ class QueuePanel(Gtk.Box):
 
     def _unbind_row(self, factory, item):
         row = item.props.child
+        if self._marker and self._marker[0] is row.get_parent():
+            self._clear_marker()
+        row.queue_entry = None
+        row.props.opacity = 1
         while row.get_first_child() is not None:
             row.remove(row.get_first_child())
         row.insert_action_group('queue', None)
@@ -211,24 +216,81 @@ class QueuePanel(Gtk.Box):
     def _right_click(self, gesture, presses, x, y, item):
         if item.props.item and item._queue_menu:
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-            item._queue_menu.popup()
+            popup_at_pointer(item._queue_menu, gesture.get_widget(), x, y)
 
-    def _drop(self, target, source, x, y, item):
-        if not item.props.item or source.song is None:
-            return False
-        destination = item.props.item
-        if self._position(source) < 0 or self._position(destination) < 0:
-            return False
+    def _drop_location(self, x, y):
+        widget = self.pick(x, y, Gtk.PickFlags.DEFAULT)
+        while widget is not None and widget is not self:
+            if widget.get_parent() is self._list:
+                row = widget.get_first_child()
+                entry = getattr(row, 'queue_entry', None)
+                if entry is not None:
+                    ok, point = self.compute_point(
+                        widget, Graphene.Point().init(x, y))
+                    after = (ok and entry.song is not None
+                             and point.y > widget.get_height() / 2)
+                    return entry, after, widget
+                break
+            widget = widget.get_parent()
+        return None, False, self._stack
 
-        def move():
-            # GTK must finish the drop before its source/destination rows are
-            # recycled. Resolve occurrences again in case playback advanced.
-            self._player.move_queue_song(
-                self._position(source), self._position(destination),
-                manual=destination.manual)
+    def _drag_motion(self, target, x, y):
+        entry, after, widget = self._drop_location(x, y)
+        style = ('queue-drop-add' if entry is None else
+                 'queue-drop-after' if after else 'queue-drop-before')
+        if self._marker != (widget, style):
+            self._clear_marker()
+            widget.add_css_class(style)
+            self._marker = (widget, style)
+        formats = target.get_current_drop().get_formats()
+        return (Gdk.DragAction.MOVE if formats.contain_gtype(QueueEntry)
+                else Gdk.DragAction.COPY)
+
+    def _clear_marker(self, *args):
+        if self._marker:
+            widget, style = self._marker
+            widget.remove_css_class(style)
+            self._marker = None
+
+    def _drop(self, target, source, x, y):
+        self._clear_marker()
+        destination, after, _ = self._drop_location(x, y)
+        return self._drop_song(source, destination, after)
+
+    def _drop_song(self, source, destination, after=False):
+        library = isinstance(source, SongWidget)
+        song = source.props.coresong if library else source.song
+        if song is None:
+            return False
+        if destination is None and not library:
+            if not self._entries:
+                return False
+            destination = self._entries[-1]
+            after = True
+
+        def apply():
+            # GTK must finish the drop before its rows are recycled. Resolve
+            # occurrences again in case playback advanced during the drag.
+            if destination is None:
+                self._player.enqueue(song)
+                return GLib.SOURCE_REMOVE
+
+            position = self._position(destination)
+            if position < 0:
+                return GLib.SOURCE_REMOVE
+            position += after
+            if library:
+                self._player.enqueue_at(song, position, manual=destination.manual)
+            else:
+                start = self._position(source)
+                if start < 0:
+                    return GLib.SOURCE_REMOVE
+                # The insertion slot shifts left when removing an earlier row.
+                self._player.move_queue_song(
+                    start, position - (start < position), manual=destination.manual)
             return GLib.SOURCE_REMOVE
 
-        GLib.idle_add(move)
+        GLib.idle_add(apply)
         return True
 
     def _move(self, entry, delta):
@@ -255,7 +317,7 @@ class QueuePanel(Gtk.Box):
                     self._current_contents.get_first_child())
             self._current_song = current
             if current is not None:
-                self._current_contents.append(self._song_contents(current))
+                self._current_contents.append(song_contents(current))
         self._current_box.props.visible = current is not None
         first = self._player.props.position + 1 if current else 0
         upcoming = self._player.queue_songs()[first:]

@@ -725,6 +725,11 @@ class Player(GObject.GObject):
         action = Action.PLAY_NEXT if play_next else Action.APPEND
         return self._edit_queue(action, song=song)
 
+    def enqueue_at(self, song, position, *, manual):
+        """Insert a copy in the chosen section in a single queue edit."""
+        return self._edit_queue(
+            Action.INSERT, target=position, manual=manual, song=song)
+
     def move_queue_song(self, source, target, manual=None):
         self._edit_queue(Action.MOVE, source, target, manual)
 
@@ -746,7 +751,7 @@ class Player(GObject.GObject):
             return
 
         added = []
-        if action in (Action.APPEND, Action.PLAY_NEXT):
+        if action in (Action.APPEND, Action.PLAY_NEXT, Action.INSERT):
             song = self._manual_copy(song)
             added = [song]
         elif action == Action.MOVE:
