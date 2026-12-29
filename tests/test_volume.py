@@ -110,7 +110,7 @@ class VolumeTests(unittest.TestCase):
         self.player.pause()
         fixture.spin(.1)
         gains = [deck._player.props.volume for deck in audio._decks]
-        self.assertAlmostEqual(sum(gains), .4)
+        self.assertAlmostEqual(math.hypot(*gains), .4)
         self.assertTrue(all(0 < value < .4 for value in gains))
         self.player.set_volume(.2)
         for deck, gain in zip(audio._decks, gains):
@@ -124,6 +124,54 @@ class VolumeTests(unittest.TestCase):
         self.player.toggle_mute()
         self.assertFalse(audio._active._player.props.mute)
         self.assertAlmostEqual(audio._active._player.props.volume, .2)
+
+    def test_equal_power_curve_and_resume(self):
+        self.app.props.settings.set_double('crossfade-seconds', 1.4)
+        self.start()
+        audio = self.player._gst_player
+        old, new = (d._player for d in audio._decks)
+        self.assertTrue(fixture.spin(3, lambda: audio._outgoing is not None
+                                     and new.props.volume >= .35))
+        self.player.pause()
+        self.assertTrue(fixture.spin(1, lambda: audio.props.state == Playback.PAUSED))
+        paused = new.props.volume
+        fixture.spin(.15)
+        self.assertEqual(new.props.volume, paused)
+        self.player.play()
+        # The gain is the sine of progress. Using it directly as elapsed
+        # time would jump forward on the first tick after resuming.
+        self.assertTrue(fixture.spin(.5, lambda: new.props.volume > paused))
+        self.assertLess(new.props.volume - paused, .1)
+        for target in (.5, math.sqrt(.5), .9):
+            self.assertTrue(fixture.spin(1, lambda: new.props.volume >= target))
+            self.assertAlmostEqual(math.hypot(old.props.volume, new.props.volume),
+                                   1., places=6)
+            if target == math.sqrt(.5):
+                self.assertAlmostEqual(old.props.volume, target, delta=.05)
+        self.assertTrue(fixture.spin(1, lambda: new.props.volume == 1.))
+        self.assertEqual(self.player.props.position, 1)
+
+    def test_early_end_finishes_the_incoming_fade_without_a_jump(self):
+        self.player.set_volume(.6)
+        self.app.props.settings.set_double('crossfade-seconds', 1.4)
+        self.start()
+        audio = self.player._gst_player
+        old, new = audio._decks
+        self.assertTrue(fixture.spin(3, lambda: audio._outgoing is old
+                                     and new._player.props.volume >= .1))
+        before = new._player.props.volume
+        changes = []
+        new._player.connect('notify::volume',
+                            lambda p, _: changes.append(p.props.volume))
+        old.emit('eos')
+        self.assertIsNone(audio._outgoing)
+        self.assertEqual(old.props.state, Playback.STOPPED)
+        self.assertEqual(new._player.props.volume, before)
+        self.assertTrue(fixture.spin(.4, lambda: new._player.props.volume >= .59999))
+        self.assertTrue(any(before < value < .55 for value in changes))
+        self.assertEqual(changes, sorted(changes))
+        self.assertAlmostEqual(new._player.props.volume, .6)
+        self.assertEqual(self.player.props.position, 1)
 
     def test_gapless_advance_preserves_volume(self):
         self.player.set_volume(.3)

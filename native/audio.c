@@ -92,6 +92,7 @@ typedef struct {
     double duration;
     double seconds;
     gint64 start;
+    gint64 interval;
 } Transition;
 
 enum { PRELOAD, CROSSFADE, FINISHED };
@@ -107,12 +108,16 @@ static gboolean dispatch(GSource *source, GSourceFunc unused, gpointer data)
     gint64 now = g_source_get_time(source);
     int event = FINISHED;
     double remaining = 0.;
-    if (t->outgoing) {
-        double fraction = MIN(1., (now - t->start) / (G_USEC_PER_SEC * t->seconds));
-        music_audio_fade(t->outgoing, 1. - fraction);
-        music_audio_fade(t->active, fraction);
+    if (t->interval) {
+        double elapsed = (now - t->start) / (double)G_USEC_PER_SEC;
+        double fraction = CLAMP(elapsed / t->seconds, 0., 1.);
+        // Equal power for unrelated tracks: cos²(angle) + sin²(angle) = 1.
+        double angle = G_PI_2 * fraction;
+        if (t->outgoing)
+            music_audio_fade(t->outgoing, fraction == 1. ? 0. : cos(angle));
+        music_audio_fade(t->active, sin(angle));
         if (fraction < 1.) {
-            g_source_set_ready_time(source, now + 40000);
+            g_source_set_ready_time(source, now + t->interval);
             g_object_unref(owner);
             return G_SOURCE_CONTINUE;
         }
@@ -146,7 +151,9 @@ guint music_audio_watch(GObject *owner, GstElement *active, GstElement *outgoing
                         double duration, double seconds)
 {
     static GSourceFuncs funcs = { .dispatch = dispatch, .finalize = finalize };
-    if (!outgoing && (!(duration > 0) || !isfinite(duration)))
+    double fade = gain_for(active)->fade;
+    gboolean fading = outgoing || fade < 1.;
+    if (!fading && (!(duration > 0) || !isfinite(duration)))
         return 0;
     GSource *source = g_source_new(&funcs, sizeof(Transition));
     Transition *t = (Transition *)source;
@@ -154,12 +161,18 @@ guint music_audio_watch(GObject *owner, GstElement *active, GstElement *outgoing
     t->active = gst_object_ref(active);
     t->duration = duration;
     t->seconds = seconds;
-    if (outgoing) {
-        t->outgoing = gst_object_ref(outgoing);
-        t->seconds = MAX(.04, seconds);
-        // Resume an interrupted fade from its gain, even when muted.
+    if (fading) {
+        if (outgoing)
+            t->outgoing = gst_object_ref(outgoing);
+        // If the old stream ended early, finish the incoming envelope
+        // on its own in at most 200 ms, starting at its current gain.
+        t->seconds = outgoing ? MAX(.04, seconds) : .2;
+        // Short fades need smaller steps. Long ones keep the 40 ms cadence.
+        t->interval = CLAMP(t->seconds * 10000., 8000., 40000.);
+        // Recover time from the sine envelope, independent of volume/mute.
+        double progress = asin(fade) / G_PI_2;
         t->start = g_get_monotonic_time() -
-            (gint64)(gain_for(active)->fade * t->seconds * G_USEC_PER_SEC);
+            (gint64)(progress * t->seconds * G_USEC_PER_SEC);
     }
     g_source_set_name(source, "Music playback transition");
     g_source_set_ready_time(source, 0);

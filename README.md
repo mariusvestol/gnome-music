@@ -154,9 +154,13 @@ the existing GTK/libadwaita interface and adds:
   player bar to open the current album. Right-click the cover or title for
   the song menu. Star changes stay in sync with the library.
 - **Sound**: a ten-band equalizer with presets, automatic headroom and a
-  limiter, plus optional crossfade from 1–12 seconds. Zero disables overlap.
-  Short songs use at most half their duration for the transition. Pause
-  controls both tracks; seeking or skipping ends the active transition.
+  limiter, plus optional equal-power crossfade from 1–12 seconds. Zero
+  disables overlap. The two tracks each reach about 71% gain at the
+  midpoint to keep the combined level steady for unrelated songs of similar
+  loudness. If the first song ends early, the next one fades up to your
+  chosen volume over at most 200 ms. Short songs use at most half their
+  duration for the transition. Pause controls both tracks. Seeking or
+  skipping ends the active transition.
 - **Volume**: click the speaker on the right to open the vertical slider.
   Drag up to raise the volume. The button below mutes Music. Volume and mute are
   saved between launches, work on both local songs and radio, and stay in
@@ -223,7 +227,7 @@ With a C11 compiler (`cc`) and standard C headers available, `./install.sh`,
 The audio module controls seeking, playback rate, EQ, volume and crossfade
 on the existing GStreamer players. Python still manages the session, chooses
 tracks and handles playback events. A GLib timer sleeps between position
-checks and adjusts gain every 40 ms only while songs overlap. Pausing,
+checks and adjusts gain every 8–40 ms only during fades. Pausing,
 stopping, playing radio or listening to a book removes the transition timer.
 Neither library starts a background service.
 

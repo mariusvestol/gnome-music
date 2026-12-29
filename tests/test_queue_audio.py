@@ -1030,7 +1030,8 @@ class QueueAudioTests(unittest.TestCase):
         self.assertTrue(spin(1.5, lambda: audio._outgoing is not None))
         self.assertTrue(spin(1.5, lambda: audio._outgoing is None))
         self.assertEqual(self.player.props.position, 1)
-        self.assertAlmostEqual(audio._active._player.props.volume, 1.)
+        # EOS can arrive just before the last tick of the incoming fade.
+        self.assertTrue(spin(.35, lambda: audio._active._player.props.volume == 1.))
         self.player.stop()
         self.assertEqual(audio._timer, 0)
 

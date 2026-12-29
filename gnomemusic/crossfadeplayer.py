@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later WITH GStreamer-exception-2008
 """Two playback decks with shared transport and optional overlapping fades."""
+import math
+
 from gi.repository import GLib, GObject
 
 from gnomemusic.gstplayer import GstPlayer, Playback
@@ -31,7 +33,7 @@ class CrossfadePlayer(GObject.GObject):
         self._outgoing = None
         self._requesting = False
         self._requested = False
-        self._fade_elapsed = 0.0
+        self._fade_progress = 1.0
         self._fade_length = 0.0
         self._last_tick = GLib.get_monotonic_time()
         self._timer = 0
@@ -59,12 +61,19 @@ class CrossfadePlayer(GObject.GObject):
         self._outgoing = (
             old if mode == 'fade' and not self._active_ended else None)
         self._active_ended = False
-        self._fade_elapsed = 0.0
+        self._fade_progress = 0.0 if mode == 'fade' else 1.0
         self._last_tick = GLib.get_monotonic_time()
         self._requested = False
         if self._outgoing is None:
             old.props.state = Playback.STOPPED
-            self._active.set_fade_volume(1.0)
+            if mode == 'gapless':
+                self._active.set_fade_volume(1.0)
+        else:
+            # Loading the next file may have used part of the overlap.
+            position = old.props.position
+            if position >= 0 and old.props.duration > 0:
+                remaining = old.props.duration - position
+                self._fade_length = max(.04, min(self._fade_length, remaining))
         self._active.props.state = (
             Playback.PAUSED if self._paused else Playback.PLAYING)
         self._reschedule()
@@ -103,7 +112,8 @@ class CrossfadePlayer(GObject.GObject):
                 deck.props.state = Playback.STOPPED
                 if deck is self._outgoing:
                     self._outgoing = None
-                    self._active.set_fade_volume(1.0)
+                    # Finish the sine envelope from the current gain, even
+                    # if the outgoing stream ended earlier than advertised.
                     self._reschedule()
             return
         if signal == 'eos':
@@ -154,7 +164,14 @@ class CrossfadePlayer(GObject.GObject):
                 self._active.props.duration, seconds)
         else:
             self._last_tick = GLib.get_monotonic_time()
-            self._timer = GLib.timeout_add(40, self._update)
+            interval = 40
+            if self._fade_progress < 1:
+                interval = max(8, min(40, round(self._fade_seconds() * 10)))
+            self._timer = GLib.timeout_add(interval, self._update)
+
+    def _fade_seconds(self):
+        # Match the native recovery ramp when only the new track remains.
+        return self._fade_length if self._outgoing is not None else .2
 
     def _transition_due(self, player, event, remaining):
         # The native source removes itself when dispatch returns.
@@ -177,17 +194,17 @@ class CrossfadePlayer(GObject.GObject):
             return GLib.SOURCE_REMOVE
         if self._paused or self.props.state != Playback.PLAYING:
             return GLib.SOURCE_CONTINUE
-        if self._outgoing is not None:
-            self._fade_elapsed += elapsed
-            fraction = min(
-                1.0, self._fade_elapsed / max(.04, self._fade_length))
-            # Complementary gains avoid a combined volume spike at midpoint.
-            self._outgoing.set_fade_volume(1.0 - fraction)
-            self._active.set_fade_volume(fraction)
-            if fraction >= 1:
-                old = self._outgoing
-                self._outgoing = None
-                old.props.state = Playback.STOPPED
+        if self._fade_progress < 1:
+            self._fade_progress = min(
+                1., self._fade_progress + elapsed / self._fade_seconds())
+            angle = self._fade_progress * math.pi / 2
+            if self._outgoing is not None:
+                self._outgoing.set_fade_volume(
+                    math.cos(angle) if self._fade_progress < 1 else 0.)
+            self._active.set_fade_volume(math.sin(angle))
+            if self._fade_progress >= 1:
+                self._transition_due(self, _FINISHED, 0.)
+                return GLib.SOURCE_REMOVE
             return GLib.SOURCE_CONTINUE
         seconds = self._settings.get_double('crossfade-seconds')
         duration = self._active.props.duration
@@ -217,6 +234,7 @@ class CrossfadePlayer(GObject.GObject):
             if deck is not None:
                 deck.props.state = Playback.STOPPED
         self._active.set_fade_volume(1.0)
+        self._fade_progress = 1.0
         self._requested = False
         self._pending_mode = None
         if reschedule:
