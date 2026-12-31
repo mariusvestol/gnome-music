@@ -116,6 +116,24 @@ class QueueAudioTests(unittest.TestCase):
         self.player.play_queue_position(0)
         self.assertTrue(spin(2, lambda: self.player.props.state == Playback.PLAYING))
 
+    def test_hidden_progress_bar_sleeps_and_catches_up_on_return(self):
+        from gnomemusic.widgets.smoothscale import SmoothScale
+        scale = SmoothScale()
+        scale.props.player = self.player
+        host = Gtk.Window(child=scale, default_width=320)
+        self.addCleanup(host.destroy)
+        host.present()
+        self.start()
+        self.assertTrue(spin(1, lambda: scale._timeout is not None))
+        host.set_visible(False)
+        self.player.notify('state')
+        spin(.2)
+        self.assertIsNone(scale._timeout)
+        before = scale.get_value()
+        host.present()
+        self.assertTrue(spin(1, lambda: scale.get_value() > before))
+        self.assertIsNotNone(scale._timeout)
+
     def _tracked_song(self, index):
         media = self.songs[index].props.media
         media.set_source('grl-tracker3-source')

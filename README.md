@@ -312,6 +312,15 @@ GTK in that process and wraps the existing stores in desktop views. Closing the
 window while a terminal remains hides it, so GTK stays in memory until the last
 client exits. The desktop and engine share a process and a crash can affect both.
 
+If the Music window stops responding or loses its Wayland connection, you can
+try Xwayland for Music alone. Run `./run-local --build-only` from this checkout,
+then `gsettings --schemadir .local-build set org.gnome.Music prefer-xwayland true`.
+Restart Music after closing both interfaces. With both displays available,
+Music tries X11 first and falls back to Wayland. An explicit `GDK_BACKEND`
+still takes precedence. To restore the desktop default, run
+`gsettings --schemadir .local-build reset org.gnome.Music prefer-xwayland`
+and restart Music.
+
 Music notifies attached terminals over D-Bus when something changes. While a
 song or book plays, the terminal advances the clock locally and resynchronizes
 on changes, seeks and every 30 playback ticks. Paused sessions need no polling.

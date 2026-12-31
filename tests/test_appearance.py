@@ -7,16 +7,59 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 import weakref
 
 from test_queue_audio import CALLBACK_ERRORS
-from gi.repository import Adw, Gio, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
+from gnomemusic.engine import _open_display
+from gnomemusic.windowplacement import WindowPlacement
 from gnomemusic.appearance import (
     Appearance, DEFAULT_ACCENT, color_hex, contrast, foreground_for,
     parse_accent, text_accent)
 from gnomemusic.widgets.appearancepage import AccentColorRow
 from gnomemusic.widgets.preferencesdialog import PreferencesDialog
+
+
+class WindowTests(unittest.TestCase):
+    def test_backend_override_requires_both_displays_and_opt_in(self):
+        settings = Gio.Settings.new('org.gnome.Music')
+        self.addCleanup(settings.reset, 'prefer-xwayland')
+        with patch.dict(os.environ, DISPLAY=':1', WAYLAND_DISPLAY='wayland-0'), \
+                patch.object(Gdk, 'set_allowed_backends') as select, \
+                patch.object(GLib, 'set_prgname'):
+            os.environ.pop('GDK_BACKEND', None)
+            settings.reset('prefer-xwayland')
+            _open_display()
+            select.assert_not_called()
+            settings.set_boolean('prefer-xwayland', True)
+            _open_display()
+            select.assert_called_once_with('x11,*')
+            select.reset_mock()
+            os.environ['GDK_BACKEND'] = 'wayland'
+            _open_display()
+            del os.environ['GDK_BACKEND'], os.environ['DISPLAY']
+            _open_display()
+            select.assert_not_called()
+
+    def test_hidden_and_fullscreen_windows_keep_normal_size(self):
+        window = Mock()
+        settings = window.props.application.props.settings
+        settings.get_value.side_effect = [GLib.Variant('ai', [940, 650]), False]
+        placement = WindowPlacement(window)
+        window.get_default_size.return_value = (960, 700)
+        for mapped, maximized, fullscreen in (
+                (False, False, False), (True, True, False), (True, False, True)):
+            window.get_mapped.return_value = mapped
+            window.is_maximized.return_value = maximized
+            window.is_fullscreen.return_value = fullscreen
+            placement._store_size(window)
+        settings.set_value.assert_not_called()
+        window.is_fullscreen.return_value = False
+        placement._store_size(window)
+        settings.set_value.assert_called_once_with(
+            'window-size', GLib.Variant('ai', [960, 700]))
 
 
 class AppearanceTests(unittest.TestCase):

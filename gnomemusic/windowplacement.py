@@ -75,16 +75,19 @@ class WindowPlacement(GObject.GObject):
                 500, self._store_size, window)
 
     def _store_size(self, window: Window) -> bool:
-        width = window.get_width()
-        height = window.get_height()
-        self._settings.set_value(
-            "window-size", GLib.Variant("ai", [width, height]))
-
-        GLib.source_remove(self._window_placement_update_timeout)
         self._window_placement_update_timeout = 0
-
-        return False
+        if not window.get_mapped() or window.is_maximized() or window.is_fullscreen():
+            return GLib.SOURCE_REMOVE
+        # The content allocation excludes decorations and can shrink each
+        # time a window is restored. Save GTK's normal window size instead.
+        width, height = window.get_default_size()
+        if width > 0 and height > 0:
+            self._settings.set_value(
+                "window-size", GLib.Variant("ai", [width, height]))
+        return GLib.SOURCE_REMOVE
 
     def _on_maximized(self, klass, value, data=None):
+        if self._window.is_fullscreen():
+            return
         self._settings.set_boolean(
             'window-maximized', self._window.is_maximized())

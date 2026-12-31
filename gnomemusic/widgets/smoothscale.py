@@ -45,6 +45,8 @@ class SmoothScale(Gtk.Scale):
         self._previous_state = None
 
         self._timeout = None
+        self._suspend_handler = None
+        self._suspended = False
 
         ctrl = Gtk.GestureClick()
         ctrl.connect("pressed", self._on_button_pressed)
@@ -52,6 +54,32 @@ class SmoothScale(Gtk.Scale):
         self.add_controller(ctrl)
 
         self.connect('change-value', self._on_smooth_scale_seek)
+        self.connect('unmap', self._on_unmap)
+        self.connect('map', self._on_map)
+
+    def _on_unmap(self, widget):
+        self._remove_timeout()
+        if self._suspend_handler:
+            self.get_root().disconnect(self._suspend_handler)
+            self._suspend_handler = None
+
+    def _on_map(self, widget):
+        window = self.get_root()
+        # GTK 4.12 and later can keep a minimized window mapped.
+        if isinstance(window, Gtk.Window) and hasattr(window, 'is_suspended'):
+            self._suspend_handler = window.connect(
+                'notify::suspended', self._sync_visibility)
+        self._sync_visibility(window)
+
+    def _sync_visibility(self, window, *args):
+        self._suspended = bool(self._suspend_handler and window.is_suspended())
+        if self._suspended:
+            self._remove_timeout()
+            return
+        # The main window and mini player share this widget. Catch up once
+        # on return, including when the terminal paused playback while hidden.
+        if self._player and self.props.sensitive and not self._seek_timeout:
+            self._update_position_callback()
 
     # FIXME: This is a workaround for not being able to pass the player
     # object via init when using Gtk.Builder.
@@ -98,7 +126,8 @@ class SmoothScale(Gtk.Scale):
             GLib.source_remove(self._seek_timeout)
             self._seek_timeout = None
 
-        if state == Playback.PLAYING and self.props.sensitive:
+        if (self.get_mapped() and not self._suspended
+                and state == Playback.PLAYING and self.props.sensitive):
             self._update_position_callback()
         else:
             self._remove_timeout()
@@ -170,7 +199,8 @@ class SmoothScale(Gtk.Scale):
         duration and scale length.
         """
         duration = self._player.props.duration
-        if (duration <= 0 or self._player.props.radio_mode
+        if (not self.get_mapped() or self._suspended or duration <= 0
+                or self._player.props.radio_mode
                 or self._player.props.state != Playback.PLAYING):
             self._remove_timeout()
             return

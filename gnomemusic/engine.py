@@ -25,6 +25,22 @@ DISPLAY_KEYS = ('DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'XDG_ACTIVATION_TOKE
                 'DESKTOP_STARTUP_ID')
 
 
+def _open_display():
+    # Importing Adw or Gtk can already open the display. Keep the workaround
+    # local to the graphical client, including when the terminal started first.
+    import gi
+    gi.require_version('Gdk', '4.0')
+    from gi.repository import Gdk
+    if (os.environ.get('WAYLAND_DISPLAY') and os.environ.get('DISPLAY')
+            and not os.environ.get('GDK_BACKEND')
+            and Gio.Settings.new('org.gnome.Music').get_boolean('prefer-xwayland')):
+        Gdk.set_allowed_backends('x11,*')
+    GLib.set_prgname(APP_ID)
+    from gi.repository import Gtk
+    Gtk.init_check()
+    return Gdk.Display.get_default()
+
+
 class Engine:
     """Watch the actual D-Bus connections, including clients killed with -9."""
 
@@ -125,9 +141,8 @@ class Engine:
             if self._startup_timer:
                 GLib.source_remove(self._startup_timer)
                 self._startup_timer = 0
-            from gi.repository import Adw, Gdk, Gtk
-            Gtk.init_check()
-            if Gdk.Display.get_default() is None:
+            display = _open_display()
+            if display is None:
                 self.desktop_visible = False
                 if not self.has_clients:
                     print('Music needs a graphical display. Try music in a terminal.',
@@ -136,7 +151,9 @@ class Engine:
                 self._loop.run()
                 continue
 
+            from gi.repository import Adw
             Adw.init()
+            print(f'Music display: {display.__gtype__.name}', file=sys.stderr)
             Gio.resources_register(Gio.Resource.load(str(resources)))
             from gnomemusic.application import Application
             self._app = Application(APP_ID, '46.0 + Queue & Audio',

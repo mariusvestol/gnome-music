@@ -300,49 +300,54 @@ class LibraryBrowse(GObject.Object):
         albums = list(self._core.props.albums_sort)
         favorites = set(self._settings.get_strv('favorite-albums'))
         sync_store(self.favorite_albums, [
-            album for album in albums if self.album_key(album) in favorites])
+            album for album in albums
+            if favorites and self.album_key(album) in favorites])
         by_key = {}
         by_title = defaultdict(list)
+        self._albums = {}
         for album in albums:
-            title = normalized(album.props.title)
-            by_key[(title, normalized(album.props.artist))] = album
+            title, artist = normalized(album.title), normalized(album.artist)
+            by_key[(title, artist)] = album
             by_title[title].append(album)
+            identity = f'{title}\0{artist}'
+            tie = blake2b(identity.encode(), key=self._discovery_seed,
+                          digest_size=8).digest()
+            self._albums[id(album)] = (album, tie)
 
-        def album_for(song):
-            title = normalized(song.props.album)
-            artist = normalized(song.props.album_artist or song.props.artist)
+        def album_for(song, artist):
+            title = normalized(song.album)
             album = by_key.get((title, artist))
             if album is None and len(by_title[title]) == 1:
                 album = by_title[title][0]
             return album
 
         # Reuse the existing subscription table for ranks and album lookup.
+        names = {}
         for rank, song in enumerate(songs):
             watch = self._watches.get(id(song))
             handler = watch.handler if watch else connect_weak(
                 song, 'notify', self._metadata_changed)
-            self._watches[id(song)] = _Watch(song, handler, rank, album_for(song))
-        self._albums = {}
-        for album in albums:
-            identity = '{}\0{}'.format(
-                normalized(album.props.title), normalized(album.props.artist))
-            tie = blake2b(identity.encode(), key=self._discovery_seed,
-                          digest_size=8).digest()
-            self._albums[id(album)] = (album, tie)
-        artists = list(self._core.props.artists_sort)
-        for group in self.genres:
+            artist = normalized(song.artist)
+            album_artist = normalized(song.album_artist) or artist
+            names[id(song)] = (artist, album_artist)
+            self._watches[id(song)] = _Watch(
+                song, handler, rank, album_for(song, album_artist))
+
+        # Read and normalize each artist just once per refresh. Reusing the
+        # sorted list also preserves duplicate artist names and display order.
+        artists = [(artist, normalized(artist.artist))
+                   for artist in self._core.props.artists_sort]
+        for group in groups:
             member_albums = set()
             artist_names = set()
-            for song in group.songs:
-                if id(song) in self._watches:
-                    member_albums.add(id(self._watches[id(song)].album))
-                artist_names.add(normalized(song.props.artist))
-                artist_names.add(normalized(song.props.album_artist))
+            members = songs if group.key is None else grouped[group.key]
+            for song in members:
+                member_albums.add(id(self._watches[id(song)].album))
+                artist_names.update(names[id(song)])
             sync_store(group.albums, [
                 a for a in albums if id(a) in member_albums])
             sync_store(group.artists, [
-                a for a in artists if normalized(a.props.artist)
-                in artist_names])
+                a for a, name in artists if name in artist_names])
 
         self._refresh_history()
         self.refreshing = False

@@ -22,8 +22,8 @@
 # code, but you are not obligated to do so.  If you do not wish to do so,
 # delete this exception statement from your version.
 
-import inspect
 import os
+import sys
 
 from gi.repository import GLib, GObject
 
@@ -42,11 +42,15 @@ class MusicLogger(GObject.GObject):
     _DOMAIN = "org.gnome.Music"
 
     def _log(self, message, level):
-        stack = inspect.stack()
-
-        filename = os.path.basename(stack[2][1])
-        line = stack[2][2]
-        function = stack[2][3]
+        # Artwork and Tracker callbacks run on the UI thread. Avoid reading
+        # Python source and constructing variants for discarded debug logs.
+        if (level in (GLib.LogLevelFlags.LEVEL_DEBUG, GLib.LogLevelFlags.LEVEL_INFO)
+                and GLib.log_writer_default_would_drop(level, self._DOMAIN)):
+            return
+        caller = sys._getframe(2)
+        filename = os.path.basename(caller.f_code.co_filename)
+        line = caller.f_lineno
+        function = caller.f_code.co_name
 
         if level in [GLib.LogLevelFlags.LEVEL_DEBUG,
                      GLib.LogLevelFlags.LEVEL_INFO,

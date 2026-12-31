@@ -9,6 +9,11 @@
         <value nick="shuffle-all" value="5"/>
     </enum>
     <schema path="/org/gnome/Music/" id="org.gnome.Music" gettext-domain="org.gnome.Music">
+        <key type="b" name="prefer-xwayland">
+            <default>false</default>
+            <summary>Prefer Xwayland for Music on this desktop</summary>
+            <description>Try the X11 display first on Wayland sessions with both displays available. Takes effect on the next graphical launch.</description>
+        </key>
         <key type="b" name="show-navigation-sidebar">
             <default>true</default>
             <summary>Show the navigation sidebar in wide windows</summary>

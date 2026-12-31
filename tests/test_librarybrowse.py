@@ -84,6 +84,64 @@ class LibraryBrowseTests(unittest.TestCase):
         spin(.2)
         return {g.key: g for g in self.library.genres}
 
+    def test_tracker_batches_refresh_collections_only_when_needed(self):
+        song = self.song('Track')
+        media = song.props.media
+        media.set_id('urn:track')
+        self.app.props.coregrilo.emit = Mock()
+        wrapper = GrlTrackerWrapper.__new__(GrlTrackerWrapper)
+        GObject.Object.__init__(wrapper)
+        wrapper._application = self.app
+        wrapper._desktop = True
+        wrapper._source = Mock()
+        wrapper._songs_model = self.songs
+        wrapper._hash = {'urn:track': song}
+        wrapper._batch_changed_media_ids = {}
+        wrapper._containers_changed = False
+        wrapper._content_changed_timeout = 0
+        wrapper._tracker_wrapper = SimpleNamespace(
+            props=SimpleNamespace(miner_fs_busname='test'), location_filter=lambda: '')
+        wrapper._fast_options = Grl.OperationOptions()
+        wrapper._tracker_playlists = Mock()
+        wrapper._check_album_change = Mock()
+        wrapper._check_artist_change = Mock()
+        change = Grl.SourceChangeType
+        notify = wrapper._batch_content_changed
+        uri = Grl.Media.audio_new()
+        uri.set_id('file:///test/Track')
+        notify(None, [uri], change.REMOVED, False)
+        self.assertEqual(wrapper._content_changed_timeout, 0)
+
+        def flush():
+            GLib.source_remove(wrapper._content_changed_timeout)
+            wrapper._on_content_changed()
+
+        def update():
+            notify(None, [media, media], change.CHANGED, False)
+            flush()
+            deliver = wrapper._source.query.call_args.args[3]
+            deliver(None, 0, media, 1, None)
+            deliver(None, 0, None, 0, None)
+
+        notify(None, [media], change.REMOVED, False)
+        media.set_play_count(5)
+        update()
+        self.assertIs(self.songs[0], song)
+        self.assertEqual(song.props.play_count, 5)
+        wrapper._check_album_change.assert_not_called()
+        wrapper._check_artist_change.assert_not_called()
+        wrapper._tracker_playlists.check_smart_playlist_change.assert_called_once()
+        media.set_album('Other')
+        update()
+        wrapper._check_album_change.assert_called_once()
+        wrapper._check_artist_change.assert_called_once()
+        unknown = Grl.Media.audio_new()
+        unknown.set_id('urn:missing')
+        notify(None, [unknown, media, media], change.REMOVED, False)
+        flush()
+        self.assertEqual(len(self.songs), 0)
+        self.assertFalse(wrapper._hash)
+
     def test_large_genre_grid_keeps_album_rows_at_card_height(self):
         for index in range(100):
             self.album(f'Album {index}')._thumbnail = 'generic'

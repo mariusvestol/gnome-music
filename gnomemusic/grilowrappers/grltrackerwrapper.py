@@ -120,8 +120,8 @@ class GrlTrackerWrapper(GObject.GObject):
         self._songs_model = (Gio.ListStore.new(CoreSong) if desktop
                              else cm.props.songs)
         self._hash: Dict[str, CoreSong] = {}
-        self._batch_changed_media_ids: Dict[
-            Grl.SourceChangeType, List[str]] = {}
+        self._batch_changed_media_ids: Dict[str, Grl.SourceChangeType] = {}
+        self._containers_changed = False
         self._content_changed_timeout: int = 0
         self._tracker_playlists: Optional[GrlTrackerPlaylists] = None
         self._tracker_wrapper: TrackerWrapper = tracker_wrapper
@@ -217,53 +217,47 @@ class GrlTrackerWrapper(GObject.GObject):
     def _batch_content_changed(
             self, source: Grl.Source, medias: List[Grl.Media],
             change_type: Grl.SourceChangeType, loc_unknown: bool) -> None:
-        if medias == []:
-            return
+        # A single file can generate repeated notifications, including both
+        # its URI and its Tracker resource. Keep the last event for each URN.
+        for media in medias:
+            key = media.get_id()
+            if not key or not key.startswith('urn:'):
+                continue
+            if media.is_audio() or media.is_container():
+                self._batch_changed_media_ids[key] = change_type
+                self._containers_changed |= media.is_container()
 
-        if change_type not in self._batch_changed_media_ids.keys():
-            self._batch_changed_media_ids[change_type] = []
-
-        # Remove notifications contain two events for the same file.
-        # One event as a file uri and the other one as a
-        # nie:InformationElement. Only the nie:InformationElement event
-        # needs to be kept because it is saved in the hash.
-        changed_medias = [
-            media.get_id() for media in medias
-            if ((media.is_audio() or media.is_container())
-                and media.get_id().startswith("urn:"))]
-        self._batch_changed_media_ids[change_type].extend(changed_medias)
-
-        if self._content_changed_timeout == 0:
+        if self._batch_changed_media_ids and not self._content_changed_timeout:
             self._content_changed_timeout = GLib.timeout_add(
                 250, self._on_content_changed)
 
     def _on_content_changed(self) -> bool:
-        for change_type in self._batch_changed_media_ids.keys():
-            media_ids: List[str] = self._batch_changed_media_ids[change_type]
+        changes, self._batch_changed_media_ids = self._batch_changed_media_ids, {}
+        containers, self._containers_changed = self._containers_changed, False
+        self._content_changed_timeout = 0
+        removed, updated = [], []
+        for key, change in changes.items():
+            if change == Grl.SourceChangeType.REMOVED:
+                removed.append(key)
+            else:
+                updated.append(key)
+        rescan = self._remove_media(removed) or containers
+        if updated:
+            self._changed_media(updated, rescan)
+        else:
+            self._update_collections(rescan)
+        return GLib.SOURCE_REMOVE
 
-            # The Tracker indexed paths may differ from Music's paths.
-            # In that case Tracker will report it as 'changed', while
-            # it means 'added' to Music.
-            if (change_type == Grl.SourceChangeType.CHANGED
-                    or change_type == Grl.SourceChangeType.ADDED):
-                self._log.debug(
-                    "Added/Changed media(s): {}".format(media_ids))
-                self._changed_media(media_ids)
-            elif change_type == Grl.SourceChangeType.REMOVED:
-                self._log.debug(
-                    "Removed media(s): {}".format(media_ids))
-                self._remove_media(media_ids)
-
-        if self._desktop:
+    def _update_collections(self, rescan):
+        if not self._desktop:
+            return
+        # A star, play count or timestamp does not affect album/artist
+        # membership. Smart playlists still depend on those changes.
+        if rescan:
             self._check_album_change()
             self._check_artist_change()
-        if self._desktop and self._tracker_playlists is not None:
+        if self._tracker_playlists is not None:
             self._tracker_playlists.check_smart_playlist_change()
-
-        self._batch_changed_media_ids = {}
-        self._content_changed_timeout = 0
-
-        return GLib.SOURCE_REMOVE
 
     def _check_album_change(self) -> None:
         album_ids: Dict[str, CoreAlbum] = {}
@@ -419,21 +413,19 @@ class GrlTrackerWrapper(GObject.GObject):
         self.props.source.query(
             query, metadata_keys, self._fast_options, check_artist_cb)
 
-    def _remove_media(self, media_ids: List[str]) -> None:
-        for media_id in media_ids:
-            try:
-                coresong = self._hash.pop(media_id)
-            except KeyError:
-                self._log.warning("Removal KeyError.")
-                return
-
-            for idx, coresong_model in enumerate(self._songs_model):
-                if coresong_model is coresong:
-                    self._log.debug("Removing: {}, {}".format(
-                        coresong.props.media.get_id(), coresong.props.title))
-
-                    self._songs_model.remove(idx)
-                    break
+    def _remove_media(self, media_ids) -> bool:
+        # Containers and resources outside the Music directory may not be
+        # in the song table. Never let one skip the rest of a batch.
+        removed = False
+        for key in media_ids:
+            song = self._hash.pop(key, None)
+            if song is None:
+                continue
+            found, index = self._songs_model.find(song)
+            if found:
+                self._songs_model.remove(index)
+                removed = True
+        return removed
 
     def _song_media_query(self, ids: Optional[List[str]] = None) -> str:
         """Returns a songs query string
@@ -491,21 +483,26 @@ class GrlTrackerWrapper(GObject.GObject):
 
         return query
 
-    def _changed_media(self, media_ids: List[str]) -> None:
+    def _changed_media(self, media_ids: List[str], rescan: bool) -> None:
+        missing = set(media_ids)
 
         def _update_changed_media(
                 source: Grl.Source, op_id: int, media: Optional[Grl.Media],
                 remaining: int, error: Optional[GLib.Error]) -> None:
+            nonlocal rescan
             if error:
                 self._log.warning("Error: {}".format(error))
+                self._update_collections(True)
                 return
 
             if not media:
-                self._remove_media(media_ids)
+                self._update_collections(self._remove_media(missing) or rescan)
                 return
 
             media_id: str = media.get_id()
+            missing.discard(media_id)
             if media_id not in self._hash:
+                rescan = True
                 song = CoreSong(self._application, media)
                 self._songs_model.append(song)
                 self._hash[media_id] = song
@@ -513,10 +510,11 @@ class GrlTrackerWrapper(GObject.GObject):
                     "Adding: {}, {}".format(media_id, song.props.title))
             else:
                 song = self._hash[media_id]
+                previous = (song.album, song.album_artist, song.artist, song.url)
                 if song.update(media):
+                    rescan |= previous != (song.album, song.album_artist,
+                                           song.artist, song.url)
                     self._application.props.coregrilo.emit('song-updated', song)
-
-            media_ids.remove(media_id)
 
         self.props.source.query(
             self._song_media_query(media_ids),
