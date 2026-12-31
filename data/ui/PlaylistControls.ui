@@ -72,14 +72,10 @@
                     <child>
                       <object class="GtkEntry" id="_rename_entry">
                         <child>
-                          <object class="GtkEventControllerKey" id="_rename_controller">
-                            <signal name="key-pressed" handler="_on_rename_entry_key_pressed" swapped="no"/>
-                          </object>
+                          <object class="GtkEventControllerKey" id="_rename_controller"/>
                         </child>
                         <property name="focusable">True</property>
                         <property name="receives_default">True</property>
-                        <signal name="activate" handler="_on_playlist_renamed" swapped="no"/>
-                        <signal name="changed" handler="_on_rename_entry_changed" swapped="no"/>
                       </object>
                     </child>
                     <child>
@@ -89,7 +85,6 @@
                         <property name="label" translatable="yes">_Done</property>
                         <property name="use_underline">True</property>
                         <property name="sensitive">True</property>
-                        <signal name="clicked" handler="_on_playlist_renamed" swapped="no" />
                         <style>
                           <class name="suggested-action"/>
                         </style>
@@ -127,7 +122,6 @@
                 <property name="icon_name">media-playback-start-symbolic</property>
                 <property name="tooltip-text" translatable="yes">Play</property>
                 <property name="valign">center</property>
-                <signal name="clicked" handler="_on_play_button_clicked" swapped="no"/>
                 <style>
                   <class name="circular"/>
                 </style>

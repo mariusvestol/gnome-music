@@ -62,9 +62,11 @@ class GenreCollectionPage(Adw.NavigationPage):
         heading = label(self.props.title, 'title-1')
         heading.props.margin_start = heading.props.margin_end = 24
         body.append(heading)
-        body.append(grid)
-        self.props.child = Gtk.ScrolledWindow(
-            hscrollbar_policy=Gtk.PolicyType.NEVER, child=body)
+        # GridView must own the scroll adjustment. A viewport around the
+        # entire box measures the grid as one tall column before it wraps.
+        body.append(Gtk.ScrolledWindow(
+            hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True, child=grid))
+        self.props.child = Adw.Clamp(maximum_size=1200, child=body)
 
 
 class GenreNavigationPage(Adw.NavigationPage):

@@ -26,14 +26,13 @@ from __future__ import annotations
 
 from typing import Optional
 
-from gi.repository import Gdk, GObject, Gtk
+from gi.repository import GObject, Gtk
 
 from gnomemusic import utils
 from gnomemusic.coresong import CoreSong
 from gnomemusic.signals import connect_weak
 from gnomemusic.utils import SongStateIcon
-from gnomemusic.widgets.songinteraction import (
-    popup_at_pointer, set_drag_preview, song_contents)
+from gnomemusic.widgets.songinteraction import popup_at_pointer
 from gnomemusic.widgets.startoggle import StarToggle  # noqa: F401
 
 
@@ -63,8 +62,6 @@ class SongWidget(Gtk.ListBoxRow):
     _artist_box = Gtk.Template.Child()
     _artist_label = Gtk.Template.Child()
     _dnd_icon = Gtk.Template.Child()
-    _drag_source = Gtk.Template.Child()
-    _drop_target = Gtk.Template.Child()
     _menu_button = Gtk.Template.Child()
     _number_label = Gtk.Template.Child()
     _title_label = Gtk.Template.Child()
@@ -90,9 +87,6 @@ class SongWidget(Gtk.ListBoxRow):
         context_click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         connect_weak(context_click, 'released', self._show_context_menu)
         self.add_controller(context_click)
-        connect_weak(self._drag_source, 'prepare', self._on_drag_prepare)
-        connect_weak(self._drag_source, 'drag-begin', self._on_drag_begin)
-        connect_weak(self._drop_target, 'drop', self._on_drop)
 
         self.props.coresong.bind_property(
             "track-number", self, "song-number",
@@ -142,10 +136,7 @@ class SongWidget(Gtk.ListBoxRow):
 
         self._can_reorder = can_dnd
         if can_dnd:
-            self._drag_source.props.actions |= Gdk.DragAction.MOVE
             self._dnd_icon.props.visible = True
-        else:
-            self._drop_target.props.propagation_phase = Gtk.PropagationPhase.NONE
 
     def do_grab_focus(self):
         if isinstance(self.get_parent(), Gtk.ListBox):
@@ -153,37 +144,15 @@ class SongWidget(Gtk.ListBoxRow):
         # Genre browsing embeds the same controls in a virtualized ListView.
         return Gtk.Widget.do_grab_focus(self)
 
-    def _on_drag_prepare(self, drag_source, x, y):
-        picked = self.pick(x, y, Gtk.PickFlags.DEFAULT)
-        if picked and (picked.get_ancestor(Gtk.MenuButton)
-                       or picked.get_ancestor(Gtk.Button)):
-            return None
-        self._drag_point = (x, y)
-        return Gdk.ContentProvider.new_for_value(self)
+    def can_reorder_from(self, source):
+        return (isinstance(source, SongWidget) and self._can_reorder
+                and source._can_reorder and self is not source
+                and isinstance(self.get_parent(), Gtk.ListBox)
+                and self.get_parent() is source.get_parent())
 
-    def _on_drag_begin(self, drag_source, drag):
-        # A library row may span the entire window. Carry the compact queue
-        # version instead, with the same cover, title and artist.
-        preview = song_contents(self.props.coresong)
-        preview.props.width_request = 272
-        x, y = self._drag_point
-        set_drag_preview(drag_source, drag, preview, min(x, 240), min(y, 40))
-
-    def _on_drop(
-            self, target: Gtk.DropTarget,
-            source_widget: SongWidget, x: float, y: float) -> bool:
-        if (not self._can_reorder or not source_widget._can_reorder
-                or not isinstance(self.get_parent(), Gtk.ListBox)
-                or self.get_parent() is not source_widget.get_parent()):
-            return False
-
-        source_position = source_widget.get_index()
-        target_position = self.get_index()
-        if source_position == target_position:
-            return False
-
-        self.emit("widget-moved", source_position)
-        return True
+    def reorder_from(self, source):
+        if self.can_reorder_from(source):
+            self.emit("widget-moved", source.get_index())
 
     def _show_context_menu(self, gesture, presses, x, y):
         if self.props.menu is not None:

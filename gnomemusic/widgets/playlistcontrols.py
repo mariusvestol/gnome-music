@@ -57,6 +57,12 @@ class PlaylistControls(Gtk.Box):
         super().__init__()
 
         self._application = None
+        connect_weak(self._rename_controller, 'key-pressed',
+                     self._on_rename_entry_key_pressed)
+        connect_weak(self._rename_entry, 'activate', self._on_playlist_renamed)
+        connect_weak(self._rename_entry, 'changed', self._on_rename_entry_changed)
+        connect_weak(self._rename_done_button, 'clicked', self._on_playlist_renamed)
+        connect_weak(self._play_button, 'clicked', self._on_play_button_clicked)
 
         self._playlist = None
         self._count_id = 0
@@ -182,7 +188,7 @@ class PlaylistControls(Gtk.Box):
         for key, name in tags.items():
             button = Gtk.Button(label=name, css_classes=['pill', 'flat'])
             button.connect(
-                'clicked', lambda _, k=key: self._window.show_genre(k))
+                'clicked', lambda _, k=key, window=self._window: window.show_genre(k))
             self._genre_labels.append(button)
 
     def _on_delete_action(self, menutime, data=None):
@@ -195,21 +201,17 @@ class PlaylistControls(Gtk.Box):
         PlaylistToast(self._application, self.props.playlist)
         self._window.show_library('playlists')
 
-    @Gtk.Template.Callback()
     def _on_play_button_clicked(self, button: Gtk.Button) -> None:
-        self._play_action.activate()
+        self._play_action.activate(None)
 
-    @Gtk.Template.Callback()
     def _on_rename_entry_changed(self, selection):
         selection_length = selection.props.text_length
         self._rename_done_button.props.sensitive = selection_length > 0
 
-    @Gtk.Template.Callback()
     def _on_rename_entry_key_pressed(self, controller, keyval, keycode, state):
         if keyval == Gdk.KEY_Escape:
             self._disable_rename_playlist()
 
-    @Gtk.Template.Callback()
     def _on_playlist_renamed(self, widget):
         new_name = self._rename_entry.props.text
 

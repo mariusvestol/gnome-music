@@ -26,7 +26,7 @@ os.environ['GSETTINGS_BACKEND'] = 'memory'
 os.environ.setdefault('GSETTINGS_SCHEMA_DIR', str(Path(__file__).resolve().parents[1] / '.local-build'))
 import gi
 gi.require_versions({'Gtk': '4.0', 'Adw': '1', 'Gst': '1.0', 'Grl': '0.3'})
-from gi.repository import Adw, Gio, GLib, Graphene, Grl, Gst, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Grl, Gst, Gtk
 Adw.init()
 Gst.init(None)
 Grl.init(None)
@@ -849,6 +849,74 @@ class QueueAudioTests(unittest.TestCase):
         self.assertFalse(any(song is first for song in self.player.queue_songs()))
         self.assertEqual(list(source), self.songs)
         self.assertTrue(spin(2, lambda: self.player.props.state == Playback.PLAYING))
+
+    def test_queue_drag_preview_stays_in_window_and_escape_cancels(self):
+        from gnomemusic.widgets.queuepanel import QueuePanel
+        from gnomemusic.widgets.songdrag import SongDragOverlay
+
+        self.app.props.player = self.player
+        self.app.props.window = Mock()
+        self.app.props.coregrilo.get_song_art = Mock()
+        for song in self.songs:
+            song._thumbnail = 'generic'
+        panel = QueuePanel(self.app, self.app.props.window)
+        row = SongWidget(self.songs[0], show_artist_and_album=True)
+        rows = Gtk.ListBox(valign=Gtk.Align.CENTER)
+        rows.append(row)
+        split = Adw.OverlaySplitView(content=rows, sidebar=panel,
+                                     sidebar_position=Gtk.PackType.END)
+        overlay = SongDragOverlay(child=split)
+        host = Adw.Window(content=overlay, default_width=1100, default_height=700)
+        self.addCleanup(host.destroy)
+        host.present()
+        spin(.2)
+
+        def drag_to(source, dest):
+            def point(widget):
+                ok, p = widget.compute_point(overlay, Graphene.Point().init(
+                    80, widget.get_height() / 2))
+                self.assertTrue(ok)
+                return p
+
+            gesture = Mock()
+            start, end = point(source), point(dest)
+            overlay._begin(gesture, start.x, start.y)
+            overlay._update(gesture, 1, 1)
+            self.assertIsNone(overlay._preview)
+            dx, dy = end.x - start.x, end.y - start.y
+            overlay._update(gesture, dx, dy)
+            self.assertIs(overlay._preview.get_native(), host)
+            self.assertIsNotNone(panel._marker)
+            return gesture, dx, dy
+
+        gap = panel._list.get_first_child().get_first_child()
+        overlay._end(*drag_to(row, gap))
+        spin(.1)
+        self.assertEqual(len(self.player.manual_queue_songs()), 1)
+        manual = panel._list.get_first_child().get_first_child()
+        args = drag_to(manual, list(panel._list)[3].get_first_child())
+        self.assertLess(manual.props.opacity, 1)
+        self.assertTrue(overlay._key(None, Gdk.KEY_Escape, 0, 0))
+        overlay._end(*args)
+        spin()
+        self.assertIsNone(overlay._preview)
+        self.assertIsNone(panel._marker)
+        self.assertEqual(manual.props.opacity, 1)
+        self.assertEqual(len(self.player.manual_queue_songs()), 1)
+
+        # Inserting before the visible first row in a long list must not
+        # scroll the newly dropped song out of sight.
+        for _ in range(20):
+            self.player.enqueue(self.songs[1])
+        spin(.1)
+        adj = panel._list.get_vadjustment()
+        self.assertGreater(adj.get_upper(), adj.get_page_size())
+        adj.set_value(0)
+        spin(.05)
+        self.assertTrue(panel._drop_song(row, panel._entries[0]))
+        spin(.15)
+        self.assertEqual(adj.get_value(), 0)
+        self.assertIs(panel._entries[0].song.props.media, self.songs[0].props.media)
 
     def test_library_drop_copies_song_to_chosen_slot_without_changing_source(self):
         from gnomemusic.widgets.queuepanel import QueuePanel

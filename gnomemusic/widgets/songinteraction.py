@@ -49,30 +49,3 @@ def song_contents(song):
     labels.append(artist)
     box.append(labels)
     return box
-
-
-def set_drag_preview(source, drag, child, x, y):
-    """Keep the grabbed point under the pointer, including the card padding."""
-    card = Gtk.Box(css_classes=['song-drag-preview'])
-    card.append(child)
-    Gtk.DragIcon.get_for_drag(drag).props.child = card
-    drag.set_hotspot(round(x) + 8, round(y) + 6)
-
-    # Some GTK backends send Escape to the window instead of cancelling
-    # the drag. Intercept it only for this gesture, before search closes.
-    window = source.get_widget().get_root()
-    keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
-
-    def on_key(controller, key, code, state):
-        if key != Gdk.KEY_Escape:
-            return False
-        drag.emit('cancel', Gdk.DragCancelReason.USER_CANCELLED)
-        return True
-
-    def cleanup(source, *args):
-        window.remove_controller(keys)
-        source.disconnect(handler)
-
-    keys.connect('key-pressed', on_key)
-    window.add_controller(keys)
-    handler = source.connect('drag-end', cleanup)

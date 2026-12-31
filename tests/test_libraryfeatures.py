@@ -386,6 +386,21 @@ class LibraryFeaturesTests(unittest.TestCase):
             style.props.color_scheme = previous
             spin(.1)
 
+    def test_smart_playlist_only_updates_while_its_page_exists(self):
+        playlist = self.playlist('smart')
+        playlist.props.is_smart = True
+        playlist.props.model = Gio.ListStore.new(CoreSong)
+        playlist.update = Mock()
+        page = PlaylistNavigationPage(self.app, playlist)
+        self.core.emit('smart-playlist-change')
+        self.assertEqual(playlist.update.call_count, 2)
+        reference = weakref.ref(page.widget)
+        del page
+        gc.collect()
+        self.assertIsNone(reference())
+        self.core.emit('smart-playlist-change')
+        self.assertEqual(playlist.update.call_count, 2)
+
     def test_two_playlist_pages_have_independent_actions_and_release_on_pop(self):
         first, second = self.playlist('one'), self.playlist('two')
         for index, playlist in enumerate((first, second)):
@@ -411,19 +426,23 @@ class LibraryFeaturesTests(unittest.TestCase):
         self.assertFalse(other.rename_active)
         page.widget._pl_ctrls._play_action.activate(None)
         self.assertIs(self.core.props.active_core_object, first)
-        other.widget._pl_ctrls._play_action.activate(None)
+        other.widget._pl_ctrls._play_button.emit('clicked')
         self.assertIs(self.core.props.active_core_object, second)
         self.assertEqual(self.app.props.player.play.call_count, 2)
         self.library.set_playlist_genres(second, ['Rock', 'French'])
         self.groups()
         self.assertEqual(self.library.playlist_genres(first), [])
         self.assertEqual(set(self.library.playlist_genres(second)), {'Rock', 'French'})
-        reference, other_reference = weakref.ref(page), weakref.ref(other)
+        references = [
+            weakref.ref(widget) for p in (page, other)
+            for widget in (p, p.widget, p.widget._pl_ctrls,
+                           p.widget._songs_list.get_row_at_index(0))]
         navigation.replace_with_tags(['library'])
         del page, other
         spin(.4)
         gc.collect()
-        self.assertIsNone(reference())
-        self.assertIsNone(other_reference())
+        self.core.emit('smart-playlist-change')
+        for reference in references:
+            self.assertIsNone(reference())
         window.destroy()
         self.assertEqual(CALLBACK_ERRORS, [])

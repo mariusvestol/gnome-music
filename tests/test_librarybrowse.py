@@ -16,7 +16,8 @@ from gnomemusic.widgets.playlistgenredialog import PlaylistGenreDialog
 from gnomemusic.views.searchview import SearchView
 from gnomemusic.views.homeview import HomeView
 from gnomemusic.views.genresview import GenresView as GenreGrid
-from gnomemusic.widgets.genrenavigationpage import GenreNavigationPage
+from gnomemusic.widgets.genrenavigationpage import (
+    GenreCollectionPage, GenreNavigationPage)
 from gnomemusic.coremodel import CoreModel
 from gnomemusic.coresong import CoreSong
 from gnomemusic.librarybrowse import LibraryBrowse, song_genres
@@ -82,6 +83,29 @@ class LibraryBrowseTests(unittest.TestCase):
     def groups(self):
         spin(.2)
         return {g.key: g for g in self.library.genres}
+
+    def test_large_genre_grid_keeps_album_rows_at_card_height(self):
+        for index in range(100):
+            self.album(f'Album {index}')._thumbnail = 'generic'
+        group = SimpleNamespace(props=SimpleNamespace(name='French'),
+                                albums=self.albums)
+        page = GenreCollectionPage(
+            self.app, self.library, group, 'albums', 'Albums')
+        nav = Adw.NavigationView()
+        nav.add(page)
+        host = Adw.Window(default_width=1600, default_height=800, content=nav)
+        self.addCleanup(host.destroy)
+        host.present()
+        spin(.2)
+        scroll = page.get_child().get_child().get_last_child()
+        grid = scroll.get_child()
+        self.assertIsInstance(grid, Gtk.GridView)
+        self.assertEqual(grid.props.model.get_n_items(), 100)
+        item = grid.get_first_child()
+        self.assertGreater(item.get_height(), 0)
+        natural = item.measure(Gtk.Orientation.VERTICAL, item.get_width())[1]
+        self.assertLessEqual(item.get_height(), natural + 24)
+        self.assertGreater(scroll.get_vadjustment().get_upper(), grid.get_height())
 
     def test_multiple_tags_and_missing_tags_update_without_file_writes(self):
         tagged = self.song('One', [' Electronic ; HOUSE ; electronic ', 'R&B/Soul'])

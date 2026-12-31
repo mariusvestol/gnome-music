@@ -49,8 +49,7 @@ class LibraryView(Adw.Bin):
         self._stack.props.visible_child_name = section
 
     def _collection(self, key, title, model, card, empty, create=None):
-        body = Gtk.Box(css_classes=['player-inset'],
-                       orientation=Gtk.Orientation.VERTICAL, spacing=18,
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
                        margin_top=24, margin_bottom=32,
                        margin_start=24, margin_end=24)
         heading = Gtk.Box(spacing=12)
@@ -75,13 +74,15 @@ class LibraryView(Adw.Bin):
             model=Gtk.NoSelection.new(model), factory=factory,
             min_columns=1, max_columns=4 if key == 'genres' else 5,
             css_classes=['genre-grid'] if key == 'genres' else [])
-        body.append(grid)
+        grid.add_css_class('player-inset')
+        scroll = Gtk.ScrolledWindow(
+            hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True, child=grid)
+        body.append(scroll)
         self._collections.append((model, grid, hint))
         connect_weak(model, 'items-changed', self._update_empty)
         self._update_empty()
-        self._stack.add_titled(Gtk.ScrolledWindow(
-            hscrollbar_policy=Gtk.PolicyType.NEVER,
-            child=Adw.Clamp(maximum_size=1200, child=body)), key, title)
+        self._stack.add_titled(Adw.Clamp(maximum_size=1200, child=body),
+                               key, title)
 
     def _update_empty(self, *args):
         for model, grid, hint in self._collections:

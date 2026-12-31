@@ -44,6 +44,7 @@ from gnomemusic.widgets.headerbar import HeaderBar
 from gnomemusic.widgets.navigation import NavigationSidebar, OFFLINE
 from gnomemusic.widgets.playertoolbar import PlayerToolbar  # noqa: F401
 from gnomemusic.widgets.playlistdialog import PlaylistDialog
+from gnomemusic.widgets.songdrag import SongDragOverlay  # noqa: F401
 from gnomemusic.windowplacement import WindowPlacement
 
 

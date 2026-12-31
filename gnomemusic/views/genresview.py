@@ -16,8 +16,7 @@ class GenresView(Adw.Bin):
         super().__init__(name='genres')
         self._window = application.props.window
         self._library = library
-        body = Gtk.Box(css_classes=['player-inset'],
-                       orientation=Gtk.Orientation.VERTICAL, spacing=10,
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
                        margin_top=28, margin_bottom=24,
                        margin_start=24, margin_end=24)
         body.append(label(_('Genres'), 'title-1'))
@@ -30,12 +29,12 @@ class GenresView(Adw.Bin):
                 lambda group: group.key is not None))
         self._grid = Gtk.GridView(
             model=Gtk.NoSelection.new(self._model), factory=factory,
-            min_columns=1, max_columns=4, css_classes=['genre-grid'],
-            margin_top=18)
-        body.append(self._grid)
-        self.props.child = Gtk.ScrolledWindow(
-            hscrollbar_policy=Gtk.PolicyType.NEVER,
-            child=Adw.Clamp(maximum_size=1200, child=body))
+            min_columns=1, max_columns=4,
+            css_classes=['genre-grid', 'player-inset'])
+        body.append(Gtk.ScrolledWindow(
+            hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True,
+            margin_top=18, child=self._grid))
+        self.props.child = Adw.Clamp(maximum_size=1200, child=body)
 
     def _bind_card(self, factory, item):
         item.props.child = GenreCard(

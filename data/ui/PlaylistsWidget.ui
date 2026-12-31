@@ -19,7 +19,6 @@
                 <child><object class="PlaylistControls" id="_pl_ctrls"/></child>
                 <child>
                   <object class="GtkListBox" id="_songs_list">
-                    <signal name="row-activated" handler="_on_song_activated" swapped="no"/>
                     <style><class name="boxed-list"/></style>
                   </object>
                 </child>

@@ -24,7 +24,6 @@
 
 from __future__ import annotations
 import typing
-import weakref
 
 from gi.repository import GObject, Gtk
 from gnomemusic.signals import connect_weak, weak_callback
@@ -36,8 +35,6 @@ if typing.TYPE_CHECKING:
     from gnomemusic.application import Application
     from gnomemusic.coresong import CoreSong
     from gnomemusic.grilowrappers.grltrackerplaylists import Playlist
-    from gnomemusic.widgets.playlistnavigationpage import (
-        PlaylistNavigationPage)
 
 
 @Gtk.Template(resource_path="/org/gnome/Music/ui/PlaylistsWidget.ui")
@@ -49,13 +46,11 @@ class PlaylistsWidget(Gtk.Box):
     _pl_ctrls = Gtk.Template.Child()
     _songs_list = Gtk.Template.Child()
 
-    def __init__(
-            self, application: Application,
-            playlists_view: PlaylistNavigationPage) -> None:
+    def __init__(self, application: Application, playlist: Playlist) -> None:
         """Initialize the PlaylistsWidget.
 
         :param Application application: The application object
-        :param PlaylistNavigationPage playlists_view: The parent view
+        :param Playlist playlist: The playlist displayed by this page
         """
         super().__init__()
 
@@ -63,30 +58,21 @@ class PlaylistsWidget(Gtk.Box):
         self._window = application.props.window
         self._coremodel = application.props.coremodel
         self._player = application.props.player
-        self._playlists_view = weakref.proxy(playlists_view)
+        self._playlist = playlist
         self._compact = False
-
-        connect_weak(
-            self._playlists_view, "notify::current-playlist",
-            self._on_current_playlist_changed)
 
         self._pl_ctrls.props.application = application
 
         connect_weak(self._pl_ctrls._play_action,
                      "activate", self._on_play_playlist)
 
-        connect_weak(
-            self._coremodel, "smart-playlist-change",
-            self._on_smart_playlist_change)
-
-    def _on_current_playlist_changed(self, playlists_view, value):
-        """Update view with content from selected playlist"""
-        playlist = self._playlists_view.props.current_playlist
-
+        connect_weak(self._songs_list, "row-activated", self._on_song_activated)
         self._songs_list.bind_model(
             playlist.props.model, weak_callback(self._create_song_widget),
             playlist)
         if playlist.props.is_smart:
+            connect_weak(self._coremodel, "smart-playlist-change",
+                         self._on_smart_playlist_change)
             playlist.update()
 
         self._pl_ctrls.props.playlist = playlist
@@ -101,7 +87,7 @@ class PlaylistsWidget(Gtk.Box):
             self._application, song_widget, playlist)
 
         if can_dnd is True:
-            song_widget.connect("widget_moved", self._on_song_widget_moved)
+            connect_weak(song_widget, "widget-moved", self._on_song_widget_moved)
 
         return song_widget
 
@@ -119,7 +105,6 @@ class PlaylistsWidget(Gtk.Box):
         row._artist_box.props.visible = not self._compact
         row._album_label.props.visible = not self._compact
 
-    @Gtk.Template.Callback()
     def _on_song_activated(
             self, list_box: Gtk.ListBox, song_widget: SongWidget) -> bool:
         coresong = song_widget.props.coresong
@@ -133,21 +118,15 @@ class PlaylistsWidget(Gtk.Box):
             self._player.play(coresong)
             self._coremodel.disconnect(signal_id)
 
-        current_playlist = self._playlists_view.props.current_playlist
         signal_id = self._coremodel.connect(
             "playlist-loaded", _on_playlist_loaded)
-        self._coremodel.props.active_core_object = current_playlist
+        self._coremodel.props.active_core_object = self._playlist
 
     def _on_song_widget_moved(self, target, source_position):
-        target_position = target.get_index()
-        current_playlist = self._playlists_view.props.current_playlist
-        current_playlist.reorder(source_position, target_position)
+        self._playlist.reorder(source_position, target.get_index())
 
     def _on_smart_playlist_change(self, coremodel):
-        current_playlist = self._playlists_view.props.current_playlist
-        if (current_playlist is not None
-                and current_playlist.props.is_smart):
-            current_playlist.update()
+        self._playlist.update()
 
     def _on_play_playlist(self, menuitem, data=None):
         self._play()

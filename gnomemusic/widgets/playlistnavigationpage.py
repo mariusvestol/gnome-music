@@ -14,7 +14,7 @@ class PlaylistNavigationPage(Adw.NavigationPage):
         super().__init__(title=playlist.props.title)
         playlist.bind_property('title', self, 'title',
                                GObject.BindingFlags.SYNC_CREATE)
-        self.widget = PlaylistsWidget(application, self)
+        self.widget = PlaylistsWidget(application, playlist)
         responsive = Adw.BreakpointBin(
             child=self.widget, width_request=300, height_request=240)
         compact = Adw.Breakpoint.new(
